@@ -1,0 +1,24 @@
+# Data never goes into git (CLAUDE.md, data rules)
+*.pdf
+*.csv
+*.json
+*.jsonl
+*.gz
+*.zip
+*.xlsx
+*.tsv
+*.npz
+mt-data/
+moneythumb-data/
+work/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+*.key
+*.pem
