@@ -1,0 +1,10 @@
+[project]
+name = "mt"
+version = "0.0.1"
+description = "Reads bank statement PDFs and produces MoneyThumb-shaped analysis JSON"
+requires-python = ">=3.11,<3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tools"]
+addopts = "-ra"

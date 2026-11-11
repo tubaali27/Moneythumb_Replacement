@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+# Least privilege: the job only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions pinned to commit SHAs (a moved tag cannot change what runs).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Commit check (same as the pre-commit hook, on every tracked file)
+        run: python -I tools/check_commit.py --all
+
+      - name: Install pinned requirements (hashes required)
+        run: python -m pip install --require-hashes -r requirements.txt
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Audit requirements for known vulnerabilities
+        run: |
+          python -m pip install pip-audit==2.10.1
+          python -m pip_audit --require-hashes --disable-pip -r requirements.txt
