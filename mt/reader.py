@@ -371,6 +371,27 @@ def _summary_header(line: Line) -> tuple[float, float] | None:
     return line.words[o].center, line.words[c].center
 
 
+def _split_side_by_side(ln: Line, start: dt.date | None, end: dt.date | None) -> list[Line]:
+    """'06/05 1040 120.00   06/09 1041 75.00': two transactions on one row. Split the row before each date
+    that comes after an amount, so every transaction keeps its own date. Only rows that start with a date."""
+    texts = [w.text for w in ln.words]
+    if leading_date(texts, start, end)[0] is None:
+        return [ln]
+    cuts: list[int] = []
+    seen_amount = False
+    for i in range(1, len(texts)):
+        if seen_amount and leading_date(texts[i:], start, end)[0] is not None:
+            cuts.append(i)
+            seen_amount = False
+            continue
+        if parse_amount(texts[i]) is not None:
+            seen_amount = True
+    if not cuts:
+        return [ln]
+    bounds = [0, *cuts, len(texts)]
+    return [Line(ln.words[a:b], ln.page, ln.top) for a, b in zip(bounds, bounds[1:])]
+
+
 def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str | None:
     best, dist = None, limit
     for kind, h in cols:
@@ -402,6 +423,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         if trace is not None:
             trace.append((decision, ln))
 
+    lines = [seg for ln in lines for seg in _split_side_by_side(ln, st.period_start, st.period_end)]
     for ln in lines:
         low = ln.text.lower()
         header = _header_columns(ln)
@@ -409,10 +431,12 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
             note("header")
             cols, last = header, None
             n_dates = sum(w.text.lower() == "date" for w in ln.words)
-            if all(k == "balance" for k, _ in header) or n_dates > 1:
-                mode = "ignore"  # a balance table ('Date Balance', or 'Date Amount Date Amount ...')
-            elif mode == "ignore":
+            if all(k == "balance" for k, _ in header):
+                mode = "ignore"  # a balance table ('Date Balance', 'Date Balance Date Balance ...')
+            elif n_dates == 1 and mode == "ignore":
                 mode = None  # a new transaction table ends an ignored (balance) section
+            # several Date columns with amounts ('Date Check No. Amount Date Check No. Amount'): keep the
+            # section as it is; the rows are split per transaction (_split_side_by_side)
             continue
         date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
         prefix: list[str] = []  # check number before the date, kept in the description

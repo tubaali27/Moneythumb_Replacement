@@ -227,3 +227,19 @@ def test_period_over_three_lines_with_address_on_the_left(tmp_path):
     st = read(spec, tmp_path)
     assert (st.period_start, st.period_end) == (spec.start, spec.end)
     assert st.status == "passed", st.problems
+
+
+def test_checks_side_by_side_two_per_row(tmp_path):
+    """'Date Check No. Amount Date Check No. Amount': a header with two Date columns is not a balance table,
+    and each check keeps its own date. (Treating it as a balance table dropped 343 dev debit lines.)"""
+    spec = pdfgen.make_spec("sections", n=8, seed=26, checks=7, checks_style="side_by_side")
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+def test_balance_grid_with_amount_words_still_skipped(tmp_path):
+    """The daily balance grid ('Date Balance Date Balance ...') is never read as transactions."""
+    spec = pdfgen.make_spec("sections", n=12, seed=2)
+    st = read(spec, tmp_path)
+    assert len(st.transactions) == len(spec.txns)

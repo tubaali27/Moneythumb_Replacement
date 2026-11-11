@@ -53,6 +53,7 @@ class Spec:
     txns: list[Txn]
     neg_style: str = "minus"  # signed layout: minus | parens | trailing
     fine_print: bool = False  # sections layout: a long sentence with direction words under a heading
+    checks_style: str = "list"  # sections layout: list | side_by_side (two checks per row, header repeated)
     # columns layout only:
     summary_style: str = "lines"  # lines | table (stacked header, amounts row below) | average (2 amounts a line)
     period_style: str = "one_line"  # one_line | stacked (start date, "through", end date on 3 lines, address left)
@@ -288,7 +289,26 @@ def _sections(s: Spec, c: canvas.Canvas) -> None:
     block("Withdrawals and Other Debits", [t for t in s.txns if t.amount < 0 and not t.check],
           "Total Withdrawals and Other Debits")
     checks = [t for t in s.txns if t.check]
-    if checks:  # number, marks, date, amount; no column header of its own
+    if checks and s.checks_style == "side_by_side":  # Date Check No. Amount | Date Check No. Amount
+        p.need(3)
+        p.text(50, "Checks Paid", bold=True)
+        p.down()
+        for x0 in (50, 330):
+            p.text(x0, "Date", bold=True)
+            p.text(x0 + 50, "Check No.", bold=True)
+            p.text(x0 + 220, "Amount", right=True, bold=True)
+        p.down()
+        for i in range(0, len(checks), 2):
+            p.need()
+            for t, x0 in zip(checks[i:i + 2], (50, 330)):
+                p.text(x0, f"{t.date:%m/%d}")
+                p.text(x0 + 50, t.check)
+                p.text(x0 + 220, money(t.amount), right=True)
+            p.down()
+        p.text(50, "Total Checks Paid", bold=True)
+        p.text(550, money(sum((abs(t.amount) for t in checks), Decimal(0))), right=True)
+        p.down(2)
+    elif checks:  # number, marks, date, amount; no column header of its own
         p.need(3)
         p.text(50, "Checks Paid", bold=True)
         p.down()
