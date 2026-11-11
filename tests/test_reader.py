@@ -243,3 +243,39 @@ def test_balance_grid_with_amount_words_still_skipped(tmp_path):
     spec = pdfgen.make_spec("sections", n=12, seed=2)
     st = read(spec, tmp_path)
     assert len(st.transactions) == len(spec.txns)
+
+
+def _words(row: list[tuple[str, float]], top: float, page: int = 1) -> list[reader.Word]:
+    return [reader.Word(t, x - 5 * len(t), x, top, page) for t, x in row]
+
+
+def _statement(rows: list[list[tuple[str, float]]]) -> reader.Statement:
+    head = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Beginning", 80), ("Balance", 120), ("1,000.00", 300)],
+            [("Ending", 80), ("Balance", 120), ("1,100.00", 300)]]
+    words = [w for i, r in enumerate(head + rows) for w in _words(r, 100 + 14 * i)]
+    return reader.read_lines(reader.group_lines(words), 1)
+
+
+def test_date_inside_a_row_does_not_split_it():
+    """'06/05 TRANSFER 100.00 posted on 06/06 1,100.00': one transaction with its running balance, not two.
+    (Splitting every row at a later date made fake transactions on dev.)"""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Deposits", 380), ("Withdrawals", 460), ("Balance", 550)],
+        [("06/05", 60), ("TRANSFER", 160), ("100.00", 380), ("posted", 410), ("on", 420), ("06/06", 440),
+         ("1,100.00", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 1 and st.transactions[0].balance == Decimal("1100.00")
+
+
+def test_date_amount_grid_without_heading_is_skipped():
+    """'Date Amount Date Amount Date Amount' with no 'daily balance' heading above it is a balance grid."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/05", 60), ("DEPOSIT", 160), ("100.00", 550)],
+        [("Date", 60), ("Amount", 170), ("Date", 240), ("Amount", 350), ("Date", 420), ("Amount", 540)],
+        [("06/01", 60), ("1,000.00", 170), ("06/05", 240), ("1,100.00", 350), ("06/30", 420), ("1,100.00", 540)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 1

@@ -423,21 +423,32 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         if trace is not None:
             trace.append((decision, ln))
 
-    lines = [seg for ln in lines for seg in _split_side_by_side(ln, st.period_start, st.period_end)]
-    for ln in lines:
-        low = ln.text.lower()
+    queue = list(lines)
+    side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
+    qi = 0  # queue position (not 'i': the transaction loop below uses i)
+    while qi < len(queue):
+        ln = queue[qi]
+        qi += 1
         header = _header_columns(ln)
         if header:
             note("header")
             cols, last = header, None
             n_dates = sum(w.text.lower() == "date" for w in ln.words)
-            if all(k == "balance" for k, _ in header):
-                mode = "ignore"  # a balance table ('Date Balance', 'Date Balance Date Balance ...')
+            # only Date and Amount/Balance words, several dates: 'Date Amount Date Amount ...' is a balance grid
+            grid = n_dates > 1 and len(ln.words) == n_dates + len(header)
+            if all(k == "balance" for k, _ in header) or grid:
+                mode = "ignore"  # a balance table ('Date Balance', 'Date Amount Date Amount ...')
             elif n_dates == 1 and mode == "ignore":
                 mode = None  # a new transaction table ends an ignored (balance) section
-            # several Date columns with amounts ('Date Check No. Amount Date Check No. Amount'): keep the
-            # section as it is; the rows are split per transaction (_split_side_by_side)
+            # 'Date Check No. Amount Date Check No. Amount': rows hold two transactions; split them
+            side_by_side = n_dates > 1 and not grid
             continue
+        if side_by_side:
+            parts = _split_side_by_side(ln, st.period_start, st.period_end)
+            if len(parts) > 1:
+                queue[qi:qi] = parts[1:]
+                ln = parts[0]
+        low = ln.text.lower()
         date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
         prefix: list[str] = []  # check number before the date, kept in the description
         if date is None and mode != "ignore":
