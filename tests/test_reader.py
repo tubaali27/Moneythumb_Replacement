@@ -339,3 +339,32 @@ def test_register_with_check_column_keeps_signed_directions():
     ])
     assert st.status == "passed", st.problems
     assert [t.direction for t in st.transactions] == ["credit", "debit"]
+
+
+def test_checks_summary_table_that_repeats_the_register_is_not_counted_twice():
+    """Checks listed in the register, then again in a 'Number Date Amount' x3 summary: count them once."""
+    st = _statement([
+        [("Date", 60), ("Check#", 110), ("Description", 200), ("Amount", 460), ("Balance", 550)],
+        [("06/02", 60), ("DEPOSIT", 200), ("200.00", 460), ("1,200.00", 550)],
+        [("06/05", 60), ("1040", 110), ("CHECK", 200), ("-20.00", 460), ("1,180.00", 550)],
+        [("06/12", 60), ("1041", 110), ("CHECK", 200), ("-30.00", 460), ("1,150.00", 550)],
+        [("06/19", 60), ("1042", 110), ("CHECK", 200), ("-50.00", 460), ("1,100.00", 550)],
+        [("Number", 60), ("Date", 120), ("Amount", 210), ("Number", 260), ("Date", 310), ("Amount", 380),
+         ("Number", 430), ("Date", 490), ("Amount", 560)],
+        [("1040", 60), ("6/5", 120), ("20.00", 210), ("1041", 260), ("6/12", 310), ("30.00", 380),
+         ("1042", 430), ("6/19", 490), ("50.00", 560)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 4
+    assert "duplicate_table_skipped" in st.warnings
+
+
+def test_two_real_checks_with_same_date_and_amount_both_count():
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 460), ("Balance", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), ("200.00", 460), ("1,200.00", 550)],
+        [("06/05", 60), ("CHECK", 160), ("-50.00", 460), ("1,150.00", 550)],
+        [("06/05", 60), ("CHECK", 160), ("-50.00", 460), ("1,100.00", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 3 and "duplicate_table_skipped" not in st.warnings

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -267,6 +268,7 @@ class Transaction:
     direction: str  # "credit" | "debit"
     balance: Decimal | None
     page: int
+    table: int = 0  # which column header it was read under (to find a table that repeats another)
 
 
 @dataclass
@@ -427,6 +429,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         if trace is not None:
             trace.append((decision, ln))
 
+    table = 0
     queue = list(lines)
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
@@ -436,6 +439,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         header = _header_columns(ln)
         if header:
             note("header")
+            table += 1
             cols, last = header, None
             n_dates = sum(w.text.lower() == "date" for w in ln.words)
             # only Date and Amount/Balance words, several dates: 'Date Amount Date Amount ...' is a balance grid
@@ -571,7 +575,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
                 else:
                     direction = "debit" if prefix else "credit"  # a check number first: a check paid
                 t = Transaction(date, " ".join(desc_words), abs(v), direction,
-                                balance if i == len(txn_amounts) - 1 else None, ln.page)
+                                balance if i == len(txn_amounts) - 1 else None, ln.page, table)
                 st.transactions.append(t)
                 note(f"txn_{direction}")
                 last = t
@@ -585,11 +589,37 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
             note("other")
         last = None
 
+    _drop_repeated_tables(st)
     _check(st)
     return st
 
 
 ROW_HINT = 14.0  # typical line height in points
+
+
+def _drop_repeated_tables(st: Statement, share: float = 0.9) -> None:
+    """A table whose rows (nearly all) repeat transactions read from other tables is a second listing, such as
+    a 'checks in number order' summary after the register: drop it and warn. Whole tables only, so two real
+    transactions with the same date and amount in one table are both kept. Later tables are tested first."""
+    tables = sorted({t.table for t in st.transactions}, reverse=True)
+    dropped: set[int] = set()
+    for tb in tables:
+        mine = [t for t in st.transactions if t.table == tb]
+        if len(mine) < 2:
+            continue
+        others = Counter((t.date, t.amount, t.direction) for t in st.transactions
+                         if t.table != tb and t.table not in dropped)
+        hit = 0
+        for t in mine:
+            k = (t.date, t.amount, t.direction)
+            if others[k] > 0:
+                others[k] -= 1
+                hit += 1
+        if hit >= share * len(mine):
+            dropped.add(tb)
+    if dropped:
+        st.transactions = [t for t in st.transactions if t.table not in dropped]
+        st.warnings.append("duplicate_table_skipped")
 
 
 def _check(st: Statement) -> None:
