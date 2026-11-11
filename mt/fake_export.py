@@ -668,10 +668,7 @@ def build_fake_export(
     if part_month:
         plan.append((part_month[0], f"{part_month[0]}_upto_{part_month[1]}"))
 
-    members: list[str] = []
-    manifest: list[list[str]] = []
-    records: dict[str, list[dict]] = {}
-    blobs: list[tuple[str, bytes]] = []
+    months_records: list[tuple[str, list[dict]]] = []
     n = 0
     for i, (month, tag) in enumerate(plan):
         year, mon = (int(x) for x in month.split("-"))
@@ -684,6 +681,21 @@ def build_fake_export(
             recs.append(_record(rng, n, _empty_data(), error=True))
             n += 1
             recs.append(_record(rng, n, _empty_data()))
+        months_records.append((tag, recs))
+    return write_export_zip(path, months_records)
+
+
+def write_export_zip(path: Path | str, months_records: list[tuple[str, list[dict]]]) -> FakeExport:
+    """Write records as an export zip: one ``.jsonl.gz`` member per (month tag, records), plus MANIFEST.tsv.
+
+    Tests use it to write made-up records they have changed (a bad number, a missing section...).
+    """
+    path = Path(path)
+    members: list[str] = []
+    manifest: list[list[str]] = []
+    records: dict[str, list[dict]] = {}
+    blobs: list[tuple[str, bytes]] = []
+    for tag, recs in months_records:
         raw = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in recs).encode("utf-8")
         gz = gzip.compress(raw, compresslevel=6, mtime=0)
         name = f"{ROOT}statementdata_{tag}.jsonl.gz"
