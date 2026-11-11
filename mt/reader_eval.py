@@ -38,10 +38,15 @@ def is_held_out(folder: str) -> bool:
 
 
 def quiet() -> None:
-    """PDF libraries can log text from the file; switch their logging and warnings off."""
+    """PDF libraries can log text from the file; switch their logging and warnings off.
+
+    The level is set on the parent logger so child loggers (``pdfminer.pdffont``...) are silenced too, and a
+    NullHandler is added: a record that finds no handler at all is printed by Python's last-resort handler.
+    """
     for name in ("pdfminer", "pdfplumber", "PIL", "pypdfium2"):
         lg = logging.getLogger(name)
-        lg.disabled = True
+        lg.setLevel(logging.CRITICAL + 1)
+        lg.addHandler(logging.NullHandler())
         lg.propagate = False
     warnings.filterwarnings("ignore")
 
@@ -114,7 +119,9 @@ def evaluate(data: Path, out: Path, repo: Path, workers: int = 4, progress=None)
     mt_dir = data / "work" / "mt_csv"
     batch = data / "work" / "index" / "batch_dev.txt"
     if batch.is_file():
-        folders = [ln.strip() for ln in batch.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+        # Lines may end in "/" (folder notation); the folder name is without it.
+        folders = [ln.strip().rstrip("/\\") for ln in batch.read_text(encoding="utf-8-sig").splitlines()
+                   if ln.strip().rstrip("/\\")]
     else:
         folders = sorted(p.name for p in raw.iterdir() if p.is_dir())
     t = Totals(folders_listed=len(folders))

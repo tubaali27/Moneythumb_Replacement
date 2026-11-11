@@ -124,6 +124,21 @@ def test_counts(fake_data, tmp_path):
     assert not t.mt_csv_missing_columns
 
 
+def test_batch_lines_with_trailing_slash(fake_data, tmp_path):
+    """batch_dev.txt lines can end in '/'. The first version kept it, so no MoneyThumb CSV was ever found."""
+    import shutil
+
+    root, _ = fake_data
+    copy = tmp_path / "data"
+    shutil.copytree(root, copy)
+    batch = copy / "work" / "index" / "batch_dev.txt"
+    names = [n for n in batch.read_text(encoding="utf-8").splitlines() if n]
+    batch.write_text("".join(f"{n}/\n" for n in names), encoding="utf-8")
+    t = ev.evaluate(copy, tmp_path / "out", REPO, workers=1)
+    assert t.folders_no_mt_csv == 1 and t.mt_rows == {"dev": 3, "held_out": 1}
+    assert t.matched == {"dev": 3, "held_out": 1}
+
+
 def test_outputs_written_outside_repo(fake_data, tmp_path):
     root, _ = fake_data
     ev.evaluate(root, tmp_path / "out", REPO, workers=1)
@@ -177,9 +192,25 @@ def test_errors_are_type_names_only(tmp_path):
     assert st is None and err.isidentifier() and "secret" not in err
 
 
-def test_quiet_switches_pdf_logging_off():
-    ev.quiet()
-    assert logging.getLogger("pdfminer").disabled and logging.getLogger("pdfplumber").disabled
+QUIET_CHECK = """
+import logging, sys
+sys.path.insert(0, sys.argv[1])
+from mt import reader_eval as ev
+ev.quiet()
+for name in ("pdfminer.pdffont", "pdfminer.pdfinterp", "pdfplumber.page"):
+    logging.getLogger(name).warning("made-up library warning %r", None)
+    logging.getLogger(name).error("made-up library error")
+"""
+
+
+def test_quiet_silences_child_loggers(tmp_path):
+    """A warning from a child logger (as pdfminer.pdffont logs) must not reach the console.
+    The first version only disabled the parent, and Python's last-resort handler printed the child's warning.
+    Runs in a fresh process (like each PDF worker), so earlier tests cannot change the logging setup."""
+    result = subprocess.run([sys.executable, "-I", "-c", QUIET_CHECK, str(REPO)], cwd=tmp_path,
+                            capture_output=True, text=True)
+    assert result.returncode == 0
+    assert result.stdout == "" and result.stderr == ""
 
 
 # ---------------------------------------------------------------- matching and parsing
