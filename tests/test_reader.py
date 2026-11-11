@@ -182,3 +182,48 @@ def test_leading_date(words, period, want, used):
 )
 def test_find_period(line, start, end):
     assert reader.find_period(["other text", line]) == (start, end)
+
+
+# ---------------------------------------------------------------- layouts found on dev statements (shapes only)
+
+
+def test_checks_paid_rows_number_then_date(tmp_path):
+    """'1040 ^ 06/05 123.45' and '1043 * ^ 06/09 50.00': check number and marks before the date."""
+    spec = pdfgen.make_spec("sections", n=10, seed=21, checks=6)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)
+    assert sum(t.description.isdigit() and t.direction == "debit" for t in st.transactions) == 6
+
+
+@pytest.mark.parametrize("layout", ["columns", "sections", "signed"])
+def test_description_with_word_total_is_a_transaction(layout, tmp_path):
+    spec = pdfgen.make_spec(layout, n=10, seed=22, total_word=True)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+def test_fine_print_sentence_is_not_a_heading(tmp_path):
+    """A long sentence with 'withdrawals' under the deposits heading must not turn deposits into debits."""
+    spec = pdfgen.make_spec("sections", n=12, seed=23, fine_print=True)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+@pytest.mark.parametrize("style", ["table", "average"])
+def test_summary_styles(style, tmp_path):
+    """'table': a 2-line header (Beginning ... Ending) with the amounts on the row below.
+    'average': 'Beginning Balance A  Average Daily Balance A' on one line: the amount after the label counts."""
+    spec = pdfgen.make_spec("columns", n=12, seed=24, summary_style=style)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert st.opening == spec.opening and st.closing == spec.closing
+
+
+def test_period_over_three_lines_with_address_on_the_left(tmp_path):
+    spec = pdfgen.make_spec("columns", n=12, seed=25, period_style="stacked")
+    st = read(spec, tmp_path)
+    assert (st.period_start, st.period_end) == (spec.start, spec.end)
+    assert st.status == "passed", st.problems

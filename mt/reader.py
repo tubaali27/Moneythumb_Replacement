@@ -108,6 +108,23 @@ def leading_date(words: list[str], start: dt.date | None, end: dt.date | None) -
     return None, 0
 
 
+_CHECK_PREFIX = re.compile(r"^[\d#*^\-]+$")
+
+
+def date_after_number(words: list[str], start: dt.date | None, end: dt.date | None) -> tuple[dt.date | None, int, int]:
+    """'1040 ^ 06/05 ...', '1043 * ^ 06/09 ...': a check number (and marks such as * or ^) before the date.
+    Returns (date, words before the date, words the date uses)."""
+    if not words or not any(ch.isdigit() for ch in words[0]):
+        return None, 0, 0
+    for i in range(1, min(4, len(words))):
+        if not _CHECK_PREFIX.match(words[i - 1]):
+            break
+        date, used = leading_date(words[i:], start, end)
+        if date is not None:
+            return date, i, used
+    return None, 0, 0
+
+
 _D_NUM = r"\d{1,2}/\d{1,2}/\d{2,4}"
 _D_LONG = r"[A-Za-z]{3,9}\.? \d{1,2},? \d{4}"
 _D_ISO = r"\d{4}-\d{2}-\d{2}"
@@ -129,12 +146,38 @@ def parse_full_date(s: str) -> dt.date | None:
     return None
 
 
+def _valid_period(a: dt.date | None, b: dt.date | None) -> bool:
+    return bool(a and b and a <= b and (b - a).days <= 62)
+
+
+_CONNECTOR = re.compile(r"(?<!\S)(?:-|–|to|through|thru)(?!\S)", re.IGNORECASE)
+
+
 def find_period(lines: list[str]) -> tuple[dt.date | None, dt.date | None]:
     for text in lines:
         for m in _RANGE.finditer(text):
             a, b = parse_full_date(m.group(1)), parse_full_date(m.group(2))
-            if a and b and a <= b and (b - a).days <= 62:
+            if _valid_period(a, b):
                 return a, b
+    return find_period_stacked(lines)
+
+
+def find_period_stacked(lines: list[str], span: int = 5) -> tuple[dt.date | None, dt.date | None]:
+    """'Statement Period' / 'Jul 9, 2026' / 'through' / 'Aug 7, 2026' on separate lines, with other words
+    (an address column) beside them: date, connector, date in that order, near a line with 'period'."""
+    for i, text in enumerate(lines):
+        if "period" not in text.lower():
+            continue
+        items: list[tuple[str, str]] = []
+        for t in lines[i:i + span]:
+            found = [(m.start(), "date", m.group(0)) for m in re.finditer(_D_ANY, t)]
+            found += [(m.start(), "conn", m.group(0)) for m in _CONNECTOR.finditer(t)]
+            items += [(kind, val) for _, kind, val in sorted(found)]
+        for k in range(len(items) - 2):
+            if [x[0] for x in items[k:k + 3]] == ["date", "conn", "date"]:
+                a, b = parse_full_date(items[k][1]), parse_full_date(items[k + 2][1])
+                if _valid_period(a, b):
+                    return a, b
     return None, None
 
 
@@ -256,6 +299,7 @@ OPENING = ("beginning balance", "opening balance", "previous balance", "starting
            "balance brought forward", "beginning ledger balance")
 CLOSING = ("ending balance", "closing balance", "new balance", "ending ledger balance")
 IGNORE_HEAD = ("daily balance", "balance summary", "daily ending balance", "ending daily balance")
+HEADING_MAX_WORDS = 8
 _PAGE_FOOTER = re.compile(r"^page \d+( of \d+)?$", re.IGNORECASE)
 
 
@@ -284,6 +328,8 @@ def _header_columns(line: Line) -> list[tuple[str, Word]] | None:
 def _heading_direction(line: Line) -> str | None:
     """A heading with no amounts and no date: sets the direction of the rows under it."""
     low = line.text.lower()
+    if len(line.words) > HEADING_MAX_WORDS:  # a sentence of fine print, not a heading
+        return None
     if any(parse_amount(w.text) is not None for w in line.words) or "total" in low:
         return None
     if any(k in low for k in IGNORE_HEAD):
@@ -295,6 +341,36 @@ def _heading_direction(line: Line) -> str | None:
     return None
 
 
+def _amount_after_label(ln: Line, amounts: list[tuple[Word, Decimal]], phrases: tuple[str, ...]) -> Decimal:
+    """'Beginning Balance 1,000.00  Average Balance 1,234.00': the first amount after the label, not the last."""
+    toks = [w.text.lower().strip(":,.$") for w in ln.words]
+    for phrase in phrases:
+        pw = phrase.split()
+        for i in range(len(toks) - len(pw) + 1):
+            if toks[i:i + len(pw)] == pw:
+                end_x = ln.words[i + len(pw) - 1].x1
+                after = [v for w, v in amounts if w.x0 >= end_x]
+                if after:
+                    return after[0]
+    return amounts[-1][1]
+
+
+OPEN_WORDS = {"beginning", "previous", "opening", "starting"}
+CLOSE_WORDS = {"ending", "closing", "new"}
+
+
+def _summary_header(line: Line) -> tuple[float, float] | None:
+    """A summary table header ('Beginning ... Ending', 'Previous ... New') with no amounts: x of both words."""
+    if len(line.words) > 12 or any(parse_amount(w.text) is not None for w in line.words):
+        return None
+    toks = [w.text.lower().strip(":,.") for w in line.words]
+    o = next((i for i, t in enumerate(toks) if t in OPEN_WORDS), None)
+    c = next((i for i, t in enumerate(toks) if t in CLOSE_WORDS), None)
+    if o is None or c is None or c <= o:
+        return None
+    return line.words[o].center, line.words[c].center
+
+
 def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str | None:
     best, dist = None, limit
     for kind, h in cols:
@@ -304,7 +380,9 @@ def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str 
     return best
 
 
-def read_lines(lines: list[Line], n_pages: int) -> Statement:
+def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> Statement:
+    """Read a statement from its lines. ``trace``, if given, gets (decision, line) for every line: for
+    diagnostics only (mt/diag.py shows them as masks, never as text)."""
     st = Statement(pages=n_pages)
     if not lines:
         st.problems.append("no_text")
@@ -318,15 +396,31 @@ def read_lines(lines: list[Line], n_pages: int) -> Statement:
     last: Transaction | None = None
     last_line: Line | None = None
     desc_x: float | None = None
+    summary: list | None = None  # [x of opening word, x of closing word, header lines left]
+
+    def note(decision: str) -> None:
+        if trace is not None:
+            trace.append((decision, ln))
+
     for ln in lines:
         low = ln.text.lower()
         header = _header_columns(ln)
         if header:
+            note("header")
             cols, last = header, None
-            if all(k == "balance" for k, _ in header):
-                mode = "ignore"
+            n_dates = sum(w.text.lower() == "date" for w in ln.words)
+            if all(k == "balance" for k, _ in header) or n_dates > 1:
+                mode = "ignore"  # a balance table ('Date Balance', or 'Date Amount Date Amount ...')
+            elif mode == "ignore":
+                mode = None  # a new transaction table ends an ignored (balance) section
             continue
         date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
+        prefix: list[str] = []  # check number before the date, kept in the description
+        if date is None and mode != "ignore":
+            d2, pre, used2 = date_after_number([w.text for w in ln.words], st.period_start, st.period_end)
+            if d2 is not None and any(parse_amount(w.text) is not None for w in ln.words[pre + used2:]):
+                date, used = d2, pre + used2
+                prefix = [w.text for w in ln.words[:pre] if any(ch.isdigit() for ch in w.text)]
         amounts = [(w, parse_amount(w.text)) for w in ln.words[used:] if parse_amount(w.text) is not None]
 
         # A wrapped description: no date, no amount, right under a transaction, starting at its description.
@@ -335,12 +429,37 @@ def read_lines(lines: list[Line], n_pages: int) -> Statement:
                 and ln.page == last_line.page and 0 < ln.top - last_line.top < 2.2 * ROW_HINT
                 and desc_x is not None and abs(ln.words[0].x0 - desc_x) < 6
                 and not _PAGE_FOOTER.match(ln.text)):
+            note("wrapped")
             last.description += " " + ln.text
             last_line = ln
             continue
 
+        # Summary table: 'Beginning ... Ending' header (maybe 2 lines), then a row of amounts below.
+        if date is None:
+            sh = _summary_header(ln) if summary is None else None
+            if sh:
+                note("summary_header")
+                summary, last = [sh[0], sh[1], 3], None
+                continue
+            if summary is not None:
+                if len(amounts) >= 2:
+                    note("summary_amounts")
+                    near = lambda x: min(amounts, key=lambda a: abs(a[0].center - x))[1]  # noqa: E731
+                    if st.opening is None:
+                        st.opening = near(summary[0])
+                    if st.closing is None:
+                        st.closing = near(summary[1])
+                    summary = None
+                    continue
+                if not amounts and summary[2] > 0:
+                    note("summary_header")
+                    summary[2] -= 1
+                    continue
+                summary = None
+
         heading = _heading_direction(ln)
         if heading and date is None:
+            note(f"heading_{heading}")
             mode, last = heading, None
             if heading != "ignore":
                 cols = None if cols and all(k == "balance" for k, _ in cols) else cols
@@ -348,16 +467,19 @@ def read_lines(lines: list[Line], n_pages: int) -> Statement:
 
         # Opening / closing balance (summary lines, or rows such as "06/01 Opening Balance 1,000.00").
         if amounts and any(k in low for k in OPENING):
+            note("opening")
             if st.opening is None:
-                st.opening = amounts[-1][1]
+                st.opening = _amount_after_label(ln, amounts, OPENING)
             last = None
             continue
         if amounts and any(k in low for k in CLOSING):
+            note("closing")
             if st.closing is None:
-                st.closing = amounts[-1][1]
+                st.closing = _amount_after_label(ln, amounts, CLOSING)
             last = None
             continue
-        if "total" in low and amounts:
+        if date is None and "total" in low and amounts:
+            note("total")
             if any(k in low for k in CREDIT_HEAD) and st.printed_total_credits is None:
                 st.printed_total_credits = abs(amounts[-1][1])
             elif any(k in low for k in DEBIT_HEAD) and st.printed_total_debits is None:
@@ -379,10 +501,12 @@ def read_lines(lines: list[Line], n_pages: int) -> Statement:
                 else:
                     txn_amounts.append((kind, v, w))
             if not txn_amounts:
+                note("date_balance_only")
                 last = None
                 continue
             first_amount_x = min(w.x0 for _, _, w in txn_amounts)
-            desc_words = [w.text for w in ln.words[used:] if w.x1 <= first_amount_x and parse_amount(w.text) is None]
+            desc_words = prefix + [w.text for w in ln.words[used:]
+                                   if w.x1 <= first_amount_x and parse_amount(w.text) is None]
             desc_x = ln.words[used].x0 if used < len(ln.words) else None
             for i, (kind, v, w) in enumerate(txn_amounts):
                 idx = ln.words.index(w)
@@ -402,9 +526,16 @@ def read_lines(lines: list[Line], n_pages: int) -> Statement:
                 t = Transaction(date, " ".join(desc_words), abs(v), direction,
                                 balance if i == len(txn_amounts) - 1 else None, ln.page)
                 st.transactions.append(t)
+                note(f"txn_{direction}")
                 last = t
             last_line = ln
             continue
+        if date is not None and amounts:
+            note("skipped_date_amount_in_ignore")
+        elif date is None and amounts:
+            note("skipped_amount_no_date")
+        else:
+            note("other")
         last = None
 
     _check(st)

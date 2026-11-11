@@ -35,6 +35,8 @@ class Txn:
     date: dt.date
     lines: list[str]  # description; more than one line = wrapped description
     amount: Decimal  # signed: credit > 0, debit < 0
+    check: str | None = None  # check number: printed in a "Checks Paid" table (sections layout)
+    star: bool = False  # check printed with a '*' mark (gap in the check numbers)
 
     @property
     def description(self) -> str:
@@ -50,6 +52,10 @@ class Spec:
     opening: Decimal
     txns: list[Txn]
     neg_style: str = "minus"  # signed layout: minus | parens | trailing
+    fine_print: bool = False  # sections layout: a long sentence with direction words under a heading
+    # columns layout only:
+    summary_style: str = "lines"  # lines | table (stacked header, amounts row below) | average (2 amounts a line)
+    period_style: str = "one_line"  # one_line | stacked (start date, "through", end date on 3 lines, address left)
     closing_printed: Decimal | None = None  # None = the correct closing
     bad_balance_row: int | None = None  # print a wrong running balance on this row
 
@@ -71,7 +77,8 @@ def made_up_account(rng: random.Random) -> str:
 
 
 def make_spec(layout: str, n: int = 12, seed: int = 0, start: dt.date = dt.date(2026, 6, 1),
-              end: dt.date = dt.date(2026, 6, 30), wrap_every: int = 0, **kw) -> Spec:
+              end: dt.date = dt.date(2026, 6, 30), wrap_every: int = 0, checks: int = 0,
+              total_word: bool = False, **kw) -> Spec:
     """A made-up statement with n transactions between start and end."""
     rng = random.Random(seed)
     days = (end - start).days
@@ -89,6 +96,12 @@ def make_spec(layout: str, n: int = 12, seed: int = 0, start: dt.date = dt.date(
             lines.append(f"MEMO ORDER {rng.randint(100, 999)} ITEMS")
         txns.append(Txn(d, lines, amount))
     txns.append(Txn(start + dt.timedelta(days // 2), ["INTEREST PAID"], Decimal("0.45")))
+    if total_word:  # a description that contains the word TOTAL is still a transaction
+        txns.append(Txn(start + dt.timedelta(3), ["TOTAL CARE SUPPLY REF 4321"], Decimal("321.09")))
+    for i in range(checks):
+        no = str(1040 + i * (2 if i % 3 == 2 else 1))
+        txns.append(Txn(start + dt.timedelta(rng.randint(0, days)), [no], -Decimal(rng.randint(2000, 90000)) / 100,
+                        check=no, star=i % 3 == 2))
     txns.sort(key=lambda t: t.date)
     opening = Decimal(rng.randint(10000, 900000)) / 100
     return Spec(layout, start, end, made_up_account(rng), opening, txns, **kw)
@@ -166,14 +179,58 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
         p.down()
 
     p = _Pages(c, header)
-    _top(p, "XXXXXX" + s.account_digits[-4:],
-         f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
-    closing = s.closing_printed if s.closing_printed is not None else s.closing
-    for label, v in [(f"Beginning Balance on {long_date(s.start)}", s.opening), ("Deposits and Credits", s.credits),
-                     ("Withdrawals and Debits", s.debits), (f"Ending Balance on {long_date(s.end)}", closing)]:
-        p.text(50, label)
-        p.text(300, f"{'-' if v < 0 else ''}${money(v)}", right=True)
+    if s.period_style == "stacked":
+        p.text(50, "STATEMENT OF ACCOUNT", bold=True)
+        p.text(400, "Statement Period", bold=True)
         p.down()
+        p.text(50, "MAIN STREET OFFICE")
+        p.text(400, long_date(s.start))
+        p.down()
+        p.text(400, "through")
+        p.down()
+        p.text(50, "SPRINGFIELD")
+        p.text(400, long_date(s.end))
+        p.down()
+        p.text(50, "Account Number: XXXXXX" + s.account_digits[-4:])
+        p.down(2)
+    else:
+        _top(p, "XXXXXX" + s.account_digits[-4:],
+             f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
+    closing = s.closing_printed if s.closing_printed is not None else s.closing
+
+    def amt(v: Decimal) -> str:
+        return f"{'-' if v < 0 else ''}${money(v)}"
+
+    if s.summary_style == "table":  # header on two lines, amounts on the row below
+        p.text(50, "Balance Summary", bold=True)
+        p.down()
+        for x, word in [(110, "Beginning"), (260, "Deposits and"), (410, "Withdrawals and"), (550, "Ending")]:
+            p.text(x, word, right=True)
+        p.down()
+        for x, word in [(110, "Balance"), (260, "Other Credits"), (410, "Other Debits"), (550, "Balance")]:
+            p.text(x, word, right=True)
+        p.down()
+        for x, v in [(110, s.opening), (260, s.credits), (410, s.debits), (550, closing)]:
+            p.text(x, amt(v), right=True)
+        p.down()
+    elif s.summary_style == "average":  # two labelled amounts on one line
+        p.text(50, "Beginning Balance")
+        p.text(200, amt(s.opening), right=True)
+        p.text(260, "Average Daily Balance")
+        p.text(450, amt(s.opening + Decimal("123.45")), right=True)
+        p.down()
+        p.text(50, "Ending Balance")
+        p.text(200, amt(closing), right=True)
+        p.text(260, "Minimum Balance")
+        p.text(450, amt(min(s.opening, closing) - Decimal("50.00")), right=True)
+        p.down()
+    else:
+        for label, v in [(f"Beginning Balance on {long_date(s.start)}", s.opening),
+                         ("Deposits and Credits", s.credits), ("Withdrawals and Debits", s.debits),
+                         (f"Ending Balance on {long_date(s.end)}", closing)]:
+            p.text(50, label)
+            p.text(300, amt(v), right=True)
+            p.down()
     p.down()
     header()
     bal = s.opening
@@ -206,6 +263,10 @@ def _sections(s: Spec, c: canvas.Canvas) -> None:
         p.need(3)
         p.text(50, title, bold=True)
         p.down()
+        if s.fine_print:
+            p.text(50, "If you have questions about electronic withdrawals or transfers please call the number "
+                       "shown on this statement")
+            p.down()
         p.text(50, "Date", bold=True)
         p.text(110, "Description", bold=True)
         p.text(550, "Amount", right=True, bold=True)
@@ -224,7 +285,23 @@ def _sections(s: Spec, c: canvas.Canvas) -> None:
         p.down(2)
 
     block("Deposits and Other Credits", [t for t in s.txns if t.amount > 0], "Total Deposits and Other Credits")
-    block("Withdrawals and Other Debits", [t for t in s.txns if t.amount < 0], "Total Withdrawals and Other Debits")
+    block("Withdrawals and Other Debits", [t for t in s.txns if t.amount < 0 and not t.check],
+          "Total Withdrawals and Other Debits")
+    checks = [t for t in s.txns if t.check]
+    if checks:  # number, marks, date, amount; no column header of its own
+        p.need(3)
+        p.text(50, "Checks Paid", bold=True)
+        p.down()
+        for t in checks:
+            p.need()
+            p.text(50, t.check)
+            p.text(90, "* ^" if t.star else "^")
+            p.text(120, f"{t.date:%m/%d}")
+            p.text(550, money(t.amount), right=True)
+            p.down()
+        p.text(50, "Total Checks Paid", bold=True)
+        p.text(550, money(sum((abs(t.amount) for t in checks), Decimal(0))), right=True)
+        p.down(2)
 
     p.need(3)
     p.text(50, "Daily Balance Summary", bold=True)
