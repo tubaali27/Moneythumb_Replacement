@@ -279,3 +279,35 @@ def test_date_amount_grid_without_heading_is_skipped():
     ])
     assert st.status == "passed", st.problems
     assert len(st.transactions) == 1
+
+
+def test_daily_balance_list_with_date_amount_header_is_skipped():
+    """'Daily Balance' heading, then a 'Date Amount' header (no description column): still a balance list.
+    (Ending the ignored section on that header read 32 dev balance lines as credits.)"""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/05", 60), ("DEPOSIT", 160), ("100.00", 550)],
+        [("Daily", 60), ("Balance", 100)],
+        [("Date", 60), ("Amount", 300)],
+        [("06/05", 60), ("1,100.00", 300)],
+        [("06/30", 60), ("1,100.00", 300)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 1
+
+
+def test_checks_number_first_three_per_row_are_debits():
+    """'1040 6/5 20.00  1041 6/12 30.00  1042 6/19 50.00' under 'Number Date Amount' x3, with no Checks
+    heading: three debits, each with its own date (not one credit)."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), ("200.00", 550)],
+        [("Number", 60), ("Date", 120), ("Amount", 210), ("Number", 260), ("Date", 310), ("Amount", 380),
+         ("Number", 430), ("Date", 490), ("Amount", 560)],
+        [("1040", 60), ("6/5", 120), ("20.00", 210), ("1041", 260), ("6/12", 310), ("30.00", 380),
+         ("1042", 430), ("6/19", 490), ("50.00", 560)],
+    ])
+    assert st.status == "passed", st.problems
+    checks = [t for t in st.transactions if t.direction == "debit"]
+    assert [(t.date.day, t.amount, t.description) for t in checks] == [
+        (5, Decimal("20.00"), "1040"), (12, Decimal("30.00"), "1041"), (19, Decimal("50.00"), "1042")]

@@ -375,12 +375,16 @@ def _split_side_by_side(ln: Line, start: dt.date | None, end: dt.date | None) ->
     """'06/05 1040 120.00   06/09 1041 75.00': two transactions on one row. Split the row before each date
     that comes after an amount, so every transaction keeps its own date. Only rows that start with a date."""
     texts = [w.text for w in ln.words]
-    if leading_date(texts, start, end)[0] is None:
+
+    def starts_txn(ws: list[str]) -> bool:  # '06/05 ...' or '1040 06/05 ...'
+        return leading_date(ws, start, end)[0] is not None or date_after_number(ws, start, end)[0] is not None
+
+    if not starts_txn(texts):
         return [ln]
     cuts: list[int] = []
     seen_amount = False
     for i in range(1, len(texts)):
-        if seen_amount and leading_date(texts[i:], start, end)[0] is not None:
+        if seen_amount and starts_txn(texts[i:]):
             cuts.append(i)
             seen_amount = False
             continue
@@ -438,8 +442,9 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
             grid = n_dates > 1 and len(ln.words) == n_dates + len(header)
             if all(k == "balance" for k, _ in header) or grid:
                 mode = "ignore"  # a balance table ('Date Balance', 'Date Amount Date Amount ...')
-            elif n_dates == 1 and mode == "ignore":
-                mode = None  # a new transaction table ends an ignored (balance) section
+            elif n_dates == 1 and mode == "ignore" and any(
+                    _kind_of_header_word(w.text) is None and w.text.lower() != "date" for w in ln.words):
+                mode = None  # a transaction table (it has a Description-like column) ends a balance section
             # 'Date Check No. Amount Date Check No. Amount': rows hold two transactions; split them
             side_by_side = n_dates > 1 and not grid
             continue
@@ -557,7 +562,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
                 elif mode in ("credit", "debit"):
                     direction = mode
                 else:
-                    direction = "credit"
+                    direction = "debit" if prefix else "credit"  # a check number first: a check paid
                 t = Transaction(date, " ".join(desc_words), abs(v), direction,
                                 balance if i == len(txn_amounts) - 1 else None, ln.page)
                 st.transactions.append(t)
