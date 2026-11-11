@@ -447,6 +447,13 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
                 mode = None  # a transaction table (it has a Description-like column) ends a balance section
             # 'Date Check No. Amount Date Check No. Amount': rows hold two transactions; split them
             side_by_side = n_dates > 1 and not grid
+            # a check-number column, and no credit, balance or description column: a checks paid table,
+            # whatever section came before (a register 'Date Check# Description Amount Balance' is not one)
+            header_words = {w.text.lower().strip(".:#") for w in ln.words}
+            if (header_words & {"number", "no", "check", "checks", "check#"}
+                    and not any(k in ("credit", "balance") for k, _ in header)
+                    and not header_words & {"description", "transaction", "details", "detail", "memo"}):
+                mode = "debit"
             continue
         if side_by_side:
             parts = _split_side_by_side(ln, st.period_start, st.period_end)

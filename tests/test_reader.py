@@ -311,3 +311,31 @@ def test_checks_number_first_three_per_row_are_debits():
     checks = [t for t in st.transactions if t.direction == "debit"]
     assert [(t.date.day, t.amount, t.description) for t in checks] == [
         (5, Decimal("20.00"), "1040"), (12, Decimal("30.00"), "1041"), (19, Decimal("50.00"), "1042")]
+
+
+def test_checks_table_header_sets_debit_after_a_deposits_heading():
+    """A 'Number Date Amount' checks table right after a deposits section, with no Checks heading:
+    the header itself makes it a debit section. (Before, the old section stayed 'credit'; an older
+    reader got it right only when fine print happened to say 'checks' just above.)"""
+    st = _statement([
+        [("Deposits", 80), ("and", 100), ("Additions", 140)],
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), ("200.00", 550)],
+        [("Number", 60), ("Date", 120), ("Amount", 210), ("Number", 260), ("Date", 310), ("Amount", 380),
+         ("Number", 430), ("Date", 490), ("Amount", 560)],
+        [("1040", 60), ("6/5", 120), ("20.00", 210), ("1041", 260), ("6/12", 310), ("30.00", 380),
+         ("1042", 430), ("6/19", 490), ("50.00", 560)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "debit", "debit", "debit"]
+
+
+def test_register_with_check_column_keeps_signed_directions():
+    """'Date Check# Description Amount Balance' is a register, not a checks table: deposits stay credits."""
+    st = _statement([
+        [("Date", 60), ("Check#", 110), ("Description", 200), ("Amount", 460), ("Balance", 550)],
+        [("06/02", 60), ("DEPOSIT", 200), ("200.00", 460), ("1,200.00", 550)],
+        [("06/05", 60), ("1040", 110), ("CHECK", 200), ("-100.00", 460), ("1,100.00", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "debit"]
