@@ -1,0 +1,288 @@
+"""Make made-up bank statement PDFs for the reader's tests (reportlab, BSD).
+
+Everything is invented: no real bank names, people or numbers. Each layout is a common way statements are
+printed, described only by where things sit on the page:
+
+- "columns":  Date | Description | Deposits | Withdrawals | Balance
+- "sections": "Deposits and Other Credits" / "Withdrawals and Other Debits" headings, one Amount column,
+              and a daily balance table at the end that must not be read as transactions
+- "signed":   Date | Description | Amount | Balance, debits negative (minus, parentheses or trailing minus),
+              opening and closing balance printed as rows
+
+Long statements run over several pages, with the column header repeated and a page footer.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+
+from reportlab.lib.pagesizes import letter
+from reportlab.pdfgen import canvas
+
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+CREDIT_WORDS = ["CARD SETTLEMENT BATCH", "MOBILE CHECK DEPOSIT", "COUNTER DEPOSIT", "ACH CREDIT CUSTOMER"]
+DEBIT_WORDS = ["CARD PURCHASE SUPPLIES", "ACH DEBIT UTILITY", "CHECK PAID", "ONLINE PAYMENT VENDOR", "NSF FEE"]
+TOP, BOTTOM, ROW = 740, 70, 14
+
+
+@dataclass
+class Txn:
+    date: dt.date
+    lines: list[str]  # description; more than one line = wrapped description
+    amount: Decimal  # signed: credit > 0, debit < 0
+
+    @property
+    def description(self) -> str:
+        return " ".join(self.lines)
+
+
+@dataclass
+class Spec:
+    layout: str
+    start: dt.date
+    end: dt.date
+    account_digits: str  # made up, built at run time
+    opening: Decimal
+    txns: list[Txn]
+    neg_style: str = "minus"  # signed layout: minus | parens | trailing
+    closing_printed: Decimal | None = None  # None = the correct closing
+    bad_balance_row: int | None = None  # print a wrong running balance on this row
+
+    @property
+    def closing(self) -> Decimal:
+        return self.opening + sum((t.amount for t in self.txns), Decimal(0))
+
+    @property
+    def credits(self) -> Decimal:
+        return sum((t.amount for t in self.txns if t.amount > 0), Decimal(0))
+
+    @property
+    def debits(self) -> Decimal:
+        return -sum((t.amount for t in self.txns if t.amount < 0), Decimal(0))
+
+
+def made_up_account(rng: random.Random) -> str:
+    return "".join(str(rng.randint(0, 9)) for _ in range(10))
+
+
+def make_spec(layout: str, n: int = 12, seed: int = 0, start: dt.date = dt.date(2026, 6, 1),
+              end: dt.date = dt.date(2026, 6, 30), wrap_every: int = 0, **kw) -> Spec:
+    """A made-up statement with n transactions between start and end."""
+    rng = random.Random(seed)
+    days = (end - start).days
+    txns = []
+    for i in range(n):
+        d = start + dt.timedelta(rng.randint(0, days))
+        if rng.random() < 0.45:
+            amount = Decimal(rng.randint(5000, 400000)) / 100
+            words = rng.choice(CREDIT_WORDS)
+        else:
+            amount = -Decimal(rng.randint(500, 250000)) / 100
+            words = rng.choice(DEBIT_WORDS)
+        lines = [f"{words} REF {rng.randint(1000, 9999)}"]
+        if wrap_every and i % wrap_every == 0:
+            lines.append(f"MEMO ORDER {rng.randint(100, 999)} ITEMS")
+        txns.append(Txn(d, lines, amount))
+    txns.append(Txn(start + dt.timedelta(days // 2), ["INTEREST PAID"], Decimal("0.45")))
+    txns.sort(key=lambda t: t.date)
+    opening = Decimal(rng.randint(10000, 900000)) / 100
+    return Spec(layout, start, end, made_up_account(rng), opening, txns, **kw)
+
+
+def money(v: Decimal) -> str:
+    return f"{abs(v):,.2f}"
+
+
+def signed(v: Decimal, style: str) -> str:
+    if v >= 0:
+        return money(v)
+    return {"minus": f"-{money(v)}", "parens": f"({money(v)})", "trailing": f"{money(v)}-"}[style]
+
+
+def long_date(d: dt.date) -> str:
+    return f"{MONTHS[d.month - 1]} {d.day}, {d.year}"
+
+
+class _Pages:
+    """Writes rows top to bottom and starts a new page (with the header again) when the page is full."""
+
+    def __init__(self, c: canvas.Canvas, header):
+        self.c, self.header, self.y, self.page = c, header, TOP, 1
+
+    def need(self, rows: int = 1) -> None:
+        if self.y - rows * ROW < BOTTOM:
+            self.c.setFont("Helvetica", 8)
+            self.c.drawString(270, 40, f"Page {self.page}")
+            self.c.showPage()
+            self.page += 1
+            self.y = TOP
+            self.c.setFont("Helvetica", 9)
+            if self.header:
+                self.header()
+
+    def text(self, x: float, s: str, right: bool = False, bold: bool = False) -> None:
+        self.c.setFont("Helvetica-Bold" if bold else "Helvetica", 9)
+        (self.c.drawRightString if right else self.c.drawString)(x, self.y, s)
+
+    def down(self, n: float = 1) -> None:
+        self.y -= ROW * n
+
+    def finish(self) -> None:
+        self.c.setFont("Helvetica", 8)
+        self.c.drawString(270, 40, f"Page {self.page}")
+        self.c.save()
+
+
+def _top(p: _Pages, account: str, period: str) -> None:
+    p.text(50, "STATEMENT OF ACCOUNT", bold=True)
+    p.down()
+    p.text(50, "MADE UP TRADING LLC")
+    p.down()
+    p.text(50, f"Account Number: {account}")
+    p.down()
+    p.text(50, period)
+    p.down(2)
+
+
+def write_pdf(spec: Spec, path: Path) -> Path:
+    c = canvas.Canvas(str(path), pagesize=letter)
+    c.setTitle("made-up statement")
+    {"columns": _columns, "sections": _sections, "signed": _signed}[spec.layout](spec, c)
+    return path
+
+
+def _columns(s: Spec, c: canvas.Canvas) -> None:
+    def header():
+        p.text(50, "Date", bold=True)
+        p.text(100, "Description", bold=True)
+        p.text(380, "Deposits", right=True, bold=True)
+        p.text(460, "Withdrawals", right=True, bold=True)
+        p.text(550, "Balance", right=True, bold=True)
+        p.down()
+
+    p = _Pages(c, header)
+    _top(p, "XXXXXX" + s.account_digits[-4:],
+         f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
+    closing = s.closing_printed if s.closing_printed is not None else s.closing
+    for label, v in [(f"Beginning Balance on {long_date(s.start)}", s.opening), ("Deposits and Credits", s.credits),
+                     ("Withdrawals and Debits", s.debits), (f"Ending Balance on {long_date(s.end)}", closing)]:
+        p.text(50, label)
+        p.text(300, f"{'-' if v < 0 else ''}${money(v)}", right=True)
+        p.down()
+    p.down()
+    header()
+    bal = s.opening
+    for i, t in enumerate(s.txns):
+        p.need(len(t.lines))
+        bal += t.amount
+        p.text(50, f"{t.date:%m/%d}")
+        p.text(100, t.lines[0])
+        p.text(380 if t.amount > 0 else 460, money(t.amount), right=True)
+        shown = bal + Decimal("10.00") if i == s.bad_balance_row else bal
+        p.text(550, money(shown) if shown >= 0 else f"-{money(shown)}", right=True)
+        for extra in t.lines[1:]:
+            p.down()
+            p.text(100, extra)
+        p.down()
+    p.finish()
+
+
+def _sections(s: Spec, c: canvas.Canvas) -> None:
+    p = _Pages(c, None)
+    _top(p, s.account_digits, f"{long_date(s.start)} through {long_date(s.end)}")
+    closing = s.closing_printed if s.closing_printed is not None else s.closing
+    for label, v in [("Previous Balance", s.opening), ("New Balance", closing)]:
+        p.text(50, label)
+        p.text(300, signed(v, "minus"), right=True)
+        p.down()
+    p.down()
+
+    def block(title: str, rows: list[Txn], total_label: str):
+        p.need(3)
+        p.text(50, title, bold=True)
+        p.down()
+        p.text(50, "Date", bold=True)
+        p.text(110, "Description", bold=True)
+        p.text(550, "Amount", right=True, bold=True)
+        p.down()
+        for t in rows:
+            p.need(len(t.lines))
+            p.text(50, f"{t.date:%b %d}")
+            p.text(110, t.lines[0])
+            p.text(550, money(t.amount), right=True)
+            for extra in t.lines[1:]:
+                p.down()
+                p.text(110, extra)
+            p.down()
+        p.text(50, total_label, bold=True)
+        p.text(550, money(sum((abs(t.amount) for t in rows), Decimal(0))), right=True)
+        p.down(2)
+
+    block("Deposits and Other Credits", [t for t in s.txns if t.amount > 0], "Total Deposits and Other Credits")
+    block("Withdrawals and Other Debits", [t for t in s.txns if t.amount < 0], "Total Withdrawals and Other Debits")
+
+    p.need(3)
+    p.text(50, "Daily Balance Summary", bold=True)
+    p.down()
+    p.text(50, "Date", bold=True)
+    p.text(200, "Balance", right=True, bold=True)
+    p.down()
+    bal = s.opening
+    for d in sorted({t.date for t in s.txns}):
+        bal += sum((t.amount for t in s.txns if t.date == d), Decimal(0))
+        p.need()
+        p.text(50, f"{d:%b %d}")
+        p.text(200, money(bal), right=True)
+        p.down()
+    p.finish()
+
+
+def _signed(s: Spec, c: canvas.Canvas) -> None:
+    def header():
+        p.text(50, "Date", bold=True)
+        p.text(120, "Description", bold=True)
+        p.text(460, "Amount", right=True, bold=True)
+        p.text(550, "Balance", right=True, bold=True)
+        p.down()
+
+    p = _Pages(c, header)
+    _top(p, "****" + s.account_digits[-4:], f"For the period {s.start:%m/%d/%y} to {s.end:%m/%d/%y}")
+    header()
+    p.text(50, f"{s.start:%m/%d/%Y}")
+    p.text(120, "Opening Balance")
+    p.text(550, money(s.opening), right=True)
+    p.down()
+    bal = s.opening
+    for i, t in enumerate(s.txns):
+        p.need(len(t.lines))
+        bal += t.amount
+        p.text(50, f"{t.date:%m/%d/%Y}")
+        p.text(120, t.lines[0])
+        p.text(460, signed(t.amount, s.neg_style), right=True)
+        shown = bal + Decimal("10.00") if i == s.bad_balance_row else bal
+        p.text(550, signed(shown, "minus"), right=True)
+        for extra in t.lines[1:]:
+            p.down()
+            p.text(120, extra)
+        p.down()
+    closing = s.closing_printed if s.closing_printed is not None else s.closing
+    p.need()
+    p.text(50, f"{s.end:%m/%d/%Y}")
+    p.text(120, "Closing Balance")
+    p.text(550, signed(closing, "minus"), right=True)
+    p.down()
+    p.finish()
+
+
+def write_blank_pdf(path: Path) -> Path:
+    """A page with no text at all (like a scanned statement)."""
+    c = canvas.Canvas(str(path), pagesize=letter)
+    c.rect(50, 50, 500, 700)
+    c.showPage()
+    c.save()
+    return path

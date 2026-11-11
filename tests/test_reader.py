@@ -1,0 +1,184 @@
+"""The PDF reader, on made-up PDFs built in tmp_path (tests/pdfgen.py)."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import Counter
+from decimal import Decimal
+
+import pytest
+
+import pdfgen
+from mt import reader
+
+
+def read(spec: pdfgen.Spec, tmp_path, name: str = "st.pdf") -> reader.Statement:
+    return reader.read_pdf(pdfgen.write_pdf(spec, tmp_path / name))
+
+
+def as_rows(txns) -> Counter:
+    """Compare as a multiset: (date, signed amount, description)."""
+    return Counter((t.date, t.amount if t.direction == "credit" else -t.amount, t.description) for t in txns)
+
+
+def expected_rows(spec: pdfgen.Spec) -> Counter:
+    return Counter((t.date, t.amount, t.description) for t in spec.txns)
+
+
+# ---------------------------------------------------------------- each layout reads exactly
+
+
+@pytest.mark.parametrize("layout", ["columns", "sections", "signed"])
+def test_layout_passes_and_matches(layout, tmp_path):
+    spec = pdfgen.make_spec(layout, n=15, seed=3)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert st.problems == []
+    assert st.period_start == spec.start and st.period_end == spec.end
+    assert st.account == "xxxx" + spec.account_digits[-4:]
+    assert st.opening == spec.opening and st.closing == spec.closing
+    assert st.credits == spec.credits and st.debits == spec.debits
+    assert as_rows(st.transactions) == expected_rows(spec)
+    assert all(t.amount > 0 for t in st.transactions)
+    assert all(t.page == 1 for t in st.transactions)
+
+
+@pytest.mark.parametrize("style", ["minus", "parens", "trailing"])
+def test_signed_negative_styles(style, tmp_path):
+    spec = pdfgen.make_spec("signed", n=10, seed=5, neg_style=style)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+def test_running_balance_is_read(tmp_path):
+    spec = pdfgen.make_spec("columns", n=8, seed=1)
+    st = read(spec, tmp_path)
+    running = spec.opening
+    for t, want in zip(st.transactions, spec.txns):
+        running += want.amount
+        assert t.balance == running
+
+
+def test_sections_daily_balance_table_is_not_read_as_transactions(tmp_path):
+    spec = pdfgen.make_spec("sections", n=12, seed=2)
+    st = read(spec, tmp_path)
+    assert len(st.transactions) == len(spec.txns)
+    assert st.printed_total_credits == spec.credits and st.printed_total_debits == spec.debits
+    assert st.warnings == []
+
+
+@pytest.mark.parametrize("layout", ["columns", "sections", "signed"])
+def test_multi_page_with_wrapped_descriptions(layout, tmp_path):
+    spec = pdfgen.make_spec(layout, n=110, seed=7, wrap_every=4)
+    st = read(spec, tmp_path)
+    assert st.pages >= 2
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == expected_rows(spec)  # wrapped lines joined, no footers in descriptions
+    assert {t.page for t in st.transactions} == set(range(1, st.pages + 1))
+    assert not any("Page" in t.description for t in st.transactions)
+
+
+def test_year_crossing_period(tmp_path):
+    spec = pdfgen.make_spec("columns", n=12, seed=4, start=dt.date(2025, 12, 15), end=dt.date(2026, 1, 14))
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert {t.date.year for t in st.transactions} == {t.date.year for t in spec.txns}
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+# ---------------------------------------------------------------- failures are flagged, never passed
+
+
+@pytest.mark.parametrize("layout", ["columns", "sections", "signed"])
+def test_wrong_closing_fails(layout, tmp_path):
+    spec = pdfgen.make_spec(layout, n=10, seed=6)
+    spec.closing_printed = spec.closing + Decimal("0.01")  # one cent off
+    st = read(spec, tmp_path)
+    assert st.status == "failed"
+    assert "balance_mismatch" in st.problems
+
+
+@pytest.mark.parametrize("layout", ["columns", "signed"])
+def test_wrong_running_balance_fails(layout, tmp_path):
+    spec = pdfgen.make_spec(layout, n=10, seed=8, bad_balance_row=4)
+    st = read(spec, tmp_path)
+    assert st.status == "failed"
+    assert st.problems == ["running_balance"]  # the statement totals still agree; one row does not
+
+
+def test_blank_pdf_not_read(tmp_path):
+    st = reader.read_pdf(pdfgen.write_blank_pdf(tmp_path / "blank.pdf"))
+    assert st.status == "not_read" and st.problems == ["no_text"]
+
+
+def test_missing_closing_fails():
+    words = [reader.Word("Opening", 50, 80, 100, 1), reader.Word("Balance", 82, 110, 100, 1),
+             reader.Word("10.00", 500, 520, 100, 1)]
+    st = reader.read_lines(reader.group_lines(words), 1)
+    assert st.status == "failed" and "no_closing_balance" in st.problems
+
+
+def test_problem_codes_hold_no_values(tmp_path):
+    spec = pdfgen.make_spec("columns", n=10, seed=6)
+    spec.closing_printed = spec.closing + Decimal("1.00")
+    st = read(spec, tmp_path)
+    assert all(code.replace("_", "").isalpha() for code in st.problems + st.warnings)
+
+
+def test_account_never_keeps_more_than_4_digits(tmp_path):
+    spec = pdfgen.make_spec("sections", n=5, seed=9)  # prints the full made-up number
+    st = read(spec, tmp_path)
+    assert st.account == "xxxx" + spec.account_digits[-4:]
+    assert spec.account_digits not in repr(st)
+
+
+# ---------------------------------------------------------------- helpers
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [("1,234.56", "1234.56"), ("$1,234.56", "1234.56"), ("-1,234.56", "-1234.56"), ("(1,234.56)", "-1234.56"),
+     ("1,234.56-", "-1234.56"), ("-$5.00", "-5.00"), ("$-5.00", "-5.00"), ("0.45", "0.45"), (".45", "0.45"),
+     ("12", None), ("2026", None), ("1,234.5", None), ("12/31", None), ("1234,56", None), ("REF", None)],
+)
+def test_parse_amount(text, value):
+    got = reader.parse_amount(text)
+    assert got == (Decimal(value) if value else None)
+
+
+P = (dt.date(2026, 6, 1), dt.date(2026, 6, 30))
+X = (dt.date(2025, 12, 15), dt.date(2026, 1, 14))
+
+
+@pytest.mark.parametrize(
+    "words, period, want, used",
+    [
+        (["06/05", "X"], P, dt.date(2026, 6, 5), 1),
+        (["06/05/26"], P, dt.date(2026, 6, 5), 1),
+        (["06/05/2026"], P, dt.date(2026, 6, 5), 1),
+        (["2026-06-05"], P, dt.date(2026, 6, 5), 1),
+        (["Jun", "05", "X"], P, dt.date(2026, 6, 5), 2),
+        (["June", "5,", "2026"], P, dt.date(2026, 6, 5), 3),
+        (["12/20"], X, dt.date(2025, 12, 20), 1),
+        (["01/03"], X, dt.date(2026, 1, 3), 1),
+        (["CHECK", "1234"], P, None, 0),
+        (["May", "Day"], P, None, 0),
+        (["13/45"], P, None, 1),
+    ],
+)
+def test_leading_date(words, period, want, used):
+    assert reader.leading_date(words, *period) == (want, used)
+
+
+@pytest.mark.parametrize(
+    "line, start, end",
+    [
+        ("Statement Period: 06/01/2026 - 06/30/2026", dt.date(2026, 6, 1), dt.date(2026, 6, 30)),
+        ("June 1, 2026 through June 30, 2026", dt.date(2026, 6, 1), dt.date(2026, 6, 30)),
+        ("For the period 06/01/26 to 06/30/26", dt.date(2026, 6, 1), dt.date(2026, 6, 30)),
+        ("Dec 15, 2025 thru Jan 14, 2026", dt.date(2025, 12, 15), dt.date(2026, 1, 14)),
+    ],
+)
+def test_find_period(line, start, end):
+    assert reader.find_period(["other text", line]) == (start, end)

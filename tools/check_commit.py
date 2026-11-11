@@ -66,7 +66,8 @@ TEXT_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("ssn", re.compile(r"(?<![\w\-])\d{3}-\d{2}-\d{4}(?![\w\-])")),
     ("card-number", re.compile(r"(?<![\w\-])\d{4}[ \-]\d{4}[ \-]\d{4}(?:[ \-]\d{1,7})?(?![\w\-])")),
     # 8+ digits in a row, not part of a longer word or number (e.g. not inside a hex hash).
-    ("long-account-number", re.compile(r"(?<![\w.\-])\d{8,}(?![\w.\-])")),
+    # Only exception: a pinned version right after "==" (some packages use dates as versions).
+    ("long-account-number", re.compile(r"(?<![\w.\-])(?<!==)\d{8,}(?![\w.\-])")),
 ]
 
 

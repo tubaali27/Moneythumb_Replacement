@@ -104,6 +104,16 @@ def test_ordinary_code_passes(text):
     assert rules("code.py", text) == set()
 
 
+def test_date_style_version_pin_passes():
+    """A package pinned to a date-like version (8 digits after '==') is not an account number."""
+    assert rules("requirements.txt", "pdfminer.six==" + "2026" + "0107\n") == set()
+
+
+@pytest.mark.parametrize("text", ["acct=" + "1234" + "56789", "acct = " + "1234" + "56789", "x: " + "1234" + "5678"])
+def test_long_number_after_single_equals_still_refused(text):
+    assert "long-account-number" in rules("code.py", text)
+
+
 def test_findings_never_show_the_value():
     secret = "AKIA" + "Q" * 16
     for f in cc.check_file("code.py", f"k = '{secret}'".encode()):
