@@ -336,10 +336,19 @@ def _heading_direction(line: Line) -> str | None:
         return None
     if any(k in low for k in IGNORE_HEAD):
         return "ignore"
+    toks = {re.sub(r"[^a-z]", "", w.text.lower()) for w in line.words}
+    # returned / unpaid items are taken back out, even 'Deposited Items Returned': checked before credit words
+    if toks & {"returned", "unpaid", "chargeback", "chargebacks"}:
+        return "debit"
     if any(k in low for k in CREDIT_HEAD):
         return "credit"
     if any(k in low for k in DEBIT_HEAD):
         return "debit"
+    if toks & {"account", "accounts"}:  # 'Transfers to Other Accounts' / 'Transfers from Other Accounts'
+        if "to" in toks and "from" not in toks:
+            return "debit"
+        if "from" in toks and "to" not in toks:
+            return "credit"
     return None
 
 

@@ -368,3 +368,29 @@ def test_two_real_checks_with_same_date_and_amount_both_count():
     ])
     assert st.status == "passed", st.problems
     assert len(st.transactions) == 3 and "duplicate_table_skipped" not in st.warnings
+
+
+@pytest.mark.parametrize("heading, direction", [
+    (["Items", "Returned", "Unpaid"], "debit"),
+    (["Deposited", "Items", "Returned"], "debit"),
+    (["Online", "Transfers", "to", "Other", "Accounts"], "debit"),
+    (["Online", "Transfers", "from", "Other", "Accounts"], "credit"),
+])
+def test_headings_without_usual_direction_words(heading, direction):
+    """Found on dev: 'items returned unpaid' and '... to ... accounts' sections stayed 'credit' from the deposits
+    above (an older reader was right only because a fine-print sentence said 'fees' just before)."""
+    first, second = ("200.00", "-50.00") if direction == "debit" else ("200.00", "50.00")
+    closing = "1,150.00" if direction == "debit" else "1,250.00"
+    words = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+             [("Beginning", 80), ("Balance", 120), ("1,000.00", 300)],
+             [("Ending", 80), ("Balance", 120), (closing, 300)],
+             [("Deposits", 80), ("and", 100), ("Additions", 140)],
+             [("Date", 60), ("Description", 160), ("Amount", 550)],
+             [("06/02", 60), ("DEPOSIT", 160), (first, 550)],
+             [(w, 60 + 60 * i) for i, w in enumerate(heading)],
+             [("Date", 60), ("Description", 160), ("Amount", 550)],
+             [("06/05", 60), ("WIRE", 160), ("REFERENCE", 220), ("50.00", 550)]]
+    ws = [w for i, r in enumerate(words) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(ws), 1)
+    assert st.status == "passed", st.problems
+    assert st.transactions[-1].direction == direction
