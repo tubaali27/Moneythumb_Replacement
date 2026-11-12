@@ -26,7 +26,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from mt.mt_csv import MtRow, load_accountslist
-from mt.reader import Statement, read_pdf
+from mt.reader import Statement, read_pdf_all
 
 PARTS = ("dev", "held_out")
 FIELDS = ("opening", "closing", "credits", "debits")
@@ -51,11 +51,12 @@ def quiet() -> None:
     warnings.filterwarnings("ignore")
 
 
-def read_one(path: str) -> tuple[Statement | None, str | None]:
-    """(statement, None) or (None, error type name). Never the error message: it may hold text from the PDF."""
+def read_one(path: str) -> tuple[list[Statement] | None, str | None]:
+    """(statements, None): one, or one per account of a combined statement; or (None, error type name).
+    Never the error message: it may hold text from the PDF."""
     quiet()
     try:
-        return read_pdf(path), None
+        return read_pdf_all(path), None
     except Exception as exc:
         return None, type(exc).__name__
 
@@ -99,6 +100,8 @@ class Totals:
     folders_no_mt_csv: int = 0
     mt_csv_missing_columns: Counter = field(default_factory=Counter)  # expected column name -> files
     pdfs: Counter = field(default_factory=Counter)  # part -> PDFs
+    statements: Counter = field(default_factory=Counter)  # part -> statements read from them
+    split_pdfs: Counter = field(default_factory=Counter)  # part -> PDFs with several accounts
     errors: Counter = field(default_factory=Counter)  # exception type -> PDFs
     status: dict = field(default_factory=lambda: {p: Counter() for p in PARTS})
     problems: Counter = field(default_factory=Counter)
@@ -137,7 +140,7 @@ def evaluate(data: Path, out: Path, repo: Path, workers: int = 4, progress=None)
             if pdf.is_file() and pdf.suffix.lower() == ".pdf":
                 jobs.append((folder, part, pdf))
 
-    results: dict[Path, tuple[Statement | None, str | None]] = {}
+    results: dict[Path, tuple[list[Statement] | None, str | None]] = {}
     if workers > 1:
         with ProcessPoolExecutor(max_workers=workers, initializer=quiet) as ex:
             for n, (job, res) in enumerate(zip(jobs, ex.map(read_one, [str(j[2]) for j in jobs], chunksize=4)), 1):
@@ -158,10 +161,10 @@ def evaluate(data: Path, out: Path, repo: Path, workers: int = 4, progress=None)
             open(out / "transactions.tsv", "w", newline="", encoding="utf-8") as ft:
         ws = csv.writer(fs, delimiter="\t", lineterminator="\n")
         wt = csv.writer(ft, delimiter="\t", lineterminator="\n")
-        ws.writerow(["folder", "part", "pdf", "status", "problems", "warnings", "error", "pages", "account",
+        ws.writerow(["folder", "part", "pdf", "statement", "status", "problems", "warnings", "error", "pages", "account",
                      "period_start", "period_end", "opening", "closing", "credits", "debits", "transactions",
                      "mt_row", "bank", *[f"{f}_equal" for f in FIELDS]])
-        wt.writerow(["folder", "pdf", "page", "date", "description", "amount", "direction", "balance"])
+        wt.writerow(["folder", "pdf", "statement", "page", "date", "description", "amount", "direction", "balance"])
 
         for folder in folders:
             if folder not in by_folder and not (raw / folder).is_dir():
@@ -183,43 +186,48 @@ def evaluate(data: Path, out: Path, repo: Path, workers: int = 4, progress=None)
             used: set[int] = set()
             for _, pdf in by_folder.get(folder, []):
                 t.pdfs[part] += 1
-                st, err = results[pdf]
-                if st is None:
+                sts, err = results[pdf]
+                if sts is None:
+                    t.statements[part] += 1
                     t.status[part]["not_read"] += 1
                     t.errors[err] += 1
-                    ws.writerow([folder, part, pdf.name, "not_read", "", "", err, *[""] * 11, *[""] * len(FIELDS)])
+                    ws.writerow([folder, part, pdf.name, 0, "not_read", "", "", err, *[""] * 11,
+                                 *[""] * len(FIELDS)])
                     continue
-                t.status[part][st.status] += 1
-                t.problems.update(st.problems)
-                t.warnings.update(st.warnings)
-                i = match(st, rows, used)
-                eq = {}
-                bank = ""
-                if i is not None:
-                    used.add(i)
-                    bank = rows[i].bank
-                    eq = compare(st, rows[i])
-                    t.matched[part] += 1
-                    t.equal[part].update(f for f, ok in eq.items() if ok)
-                    all4 = all(eq.values())
-                    t.equal[part]["all four"] += all4
-                    if st.status == "passed":
-                        t.matched_passed[part] += 1
-                        t.equal_passed[part].update(f for f, ok in eq.items() if ok)
-                        t.equal_passed[part]["all four"] += all4
-                b = t.banks[bank or "(not matched)"]
-                b["statements"] += 1
-                b["passed"] += st.status == "passed"
-                b["all four"] += bool(eq) and all(eq.values())
-                ws.writerow([
-                    folder, part, pdf.name, st.status, " ".join(st.problems), " ".join(st.warnings), "", st.pages,
-                    st.account or "", st.period_start or "", st.period_end or "", st.opening, st.closing,
-                    st.credits, st.debits, len(st.transactions), "" if i is None else i, bank,
-                    *[int(eq[f]) if eq else "" for f in FIELDS],
-                ])
-                for tx in st.transactions:
-                    wt.writerow([folder, pdf.name, tx.page, tx.date, tx.description, tx.amount, tx.direction,
-                                 "" if tx.balance is None else tx.balance])
+                t.split_pdfs[part] += len(sts) > 1
+                for k, st in enumerate(sts):  # one, or one per account of a combined statement
+                    t.statements[part] += 1
+                    t.status[part][st.status] += 1
+                    t.problems.update(st.problems)
+                    t.warnings.update(st.warnings)
+                    i = match(st, rows, used)
+                    eq = {}
+                    bank = ""
+                    if i is not None:
+                        used.add(i)
+                        bank = rows[i].bank
+                        eq = compare(st, rows[i])
+                        t.matched[part] += 1
+                        t.equal[part].update(f for f, ok in eq.items() if ok)
+                        all4 = all(eq.values())
+                        t.equal[part]["all four"] += all4
+                        if st.status == "passed":
+                            t.matched_passed[part] += 1
+                            t.equal_passed[part].update(f for f, ok in eq.items() if ok)
+                            t.equal_passed[part]["all four"] += all4
+                    b = t.banks[bank or "(not matched)"]
+                    b["statements"] += 1
+                    b["passed"] += st.status == "passed"
+                    b["all four"] += bool(eq) and all(eq.values())
+                    ws.writerow([
+                        folder, part, pdf.name, k, st.status, " ".join(st.problems), " ".join(st.warnings), "",
+                        st.pages, st.account or "", st.period_start or "", st.period_end or "", st.opening,
+                        st.closing, st.credits, st.debits, len(st.transactions), "" if i is None else i, bank,
+                        *[int(eq[f]) if eq else "" for f in FIELDS],
+                    ])
+                    for tx in st.transactions:
+                        wt.writerow([folder, pdf.name, k, tx.page, tx.date, tx.description, tx.amount,
+                                     tx.direction, "" if tx.balance is None else tx.balance])
 
     # Bank names stay in the output folder; the console gets "bank N" only.
     ranked = sorted(t.banks.items(), key=lambda kv: (-kv[1]["statements"], kv[0]))
@@ -244,7 +252,9 @@ def report(t: Totals, seconds: float) -> list[str]:
         lines += [
             "",
             f"== {part.replace('_', '-')} ==",
-            f"PDFs: {t.pdfs[part]}   passed: {s['passed']}   failed: {s['failed']}   not read: {s['not_read']}",
+            f"PDFs: {t.pdfs[part]}   statements: {t.statements[part]}   PDFs with several accounts: "
+            f"{t.split_pdfs[part]}",
+            f"Statements passed: {s['passed']}   failed: {s['failed']}   not read: {s['not_read']}",
             f"MoneyThumb statements: {t.mt_rows[part]}   matched to a PDF statement: {t.matched[part]}",
             "Equal to MoneyThumb (of matched): " + "   ".join(f"{f} {eq[f]}" for f in (*FIELDS, "all four")),
             f"Passed and matched: {t.matched_passed[part]}   equal: "

@@ -420,7 +420,9 @@ def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str 
     return best
 
 
-def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> Statement:
+def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
+               period: tuple[dt.date | None, dt.date | None] | None = None,
+               account: str | None = None) -> Statement:
     """Read a statement from its lines. ``trace``, if given, gets (decision, line) for every line: for
     diagnostics only (mt/diag.py shows them as masks, never as text)."""
     st = Statement(pages=n_pages)
@@ -428,8 +430,9 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         st.problems.append("no_text")
         return st
     texts = [ln.text for ln in lines]
-    st.period_start, st.period_end = find_period(texts)
-    st.account = find_account(texts)
+    # one account of a combined statement: the period comes from the whole document
+    st.period_start, st.period_end = period if period and period[1] else find_period(texts)
+    st.account = account or find_account(texts)
 
     cols: list[tuple[str, Word]] | None = None
     mode: str | None = None  # credit | debit | ignore (from headings)
@@ -707,6 +710,42 @@ def _check(st: Statement) -> None:
     if st.printed_total_debits is not None and st.printed_total_debits != st.debits:
         st.warnings.append("printed_total_debits_differs")
     st.status = "failed" if st.problems else "passed"
+
+
+def _account_of_line(text: str) -> str | None:
+    return find_account([text])
+
+
+def split_accounts(lines: list[Line], look: int = 15) -> list[tuple[str | None, list[Line]]]:
+    """A combined statement: an account number line followed (before any column header, within `look` lines)
+    by that account's own beginning-balance line starts a new statement. Split only if 2+ different accounts
+    have one; an account merely mentioned (a transfer to it) has no balance of its own and does not split."""
+    starts: list[tuple[int, str]] = []
+    for i, ln in enumerate(lines):
+        acct = _account_of_line(ln.text)
+        if acct is None or any(a == acct for _, a in starts):
+            continue
+        for j in range(i + 1, min(i + 1 + look, len(lines))):
+            if _header_columns(lines[j]):
+                break
+            low = lines[j].text.lower()
+            if any(k in low for k in OPENING) and any(parse_amount(w.text) is not None for w in lines[j].words):
+                starts.append((i, acct))
+                break
+    if len(starts) < 2:
+        return [(None, lines)]
+    bounds = [0] + [i for i, _ in starts[1:]] + [len(lines)]
+    return [(acct, lines[a:b]) for (_, acct), a, b in zip(starts, bounds, bounds[1:])]
+
+
+def read_pdf_all(path: Path | str) -> list[Statement]:
+    """Every statement in a PDF: one, or one per account of a combined statement."""
+    lines, n_pages = pdf_lines(Path(path))
+    blocks = split_accounts(lines)
+    if len(blocks) == 1:
+        return [read_lines(lines, n_pages)]
+    period = find_period([ln.text for ln in lines])
+    return [read_lines(block, n_pages, period=period, account=acct) for acct, block in blocks]
 
 
 def read_pdf(path: Path | str) -> Statement:

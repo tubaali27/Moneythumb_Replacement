@@ -441,3 +441,44 @@ def test_returned_items_only_in_their_section_are_debits():
     assert st.status == "passed", st.problems
     assert "returned_items_listing_skipped" not in st.warnings
     assert st.debits == Decimal("40.00")
+
+
+# ---------------------------------------------------------------- several accounts in one PDF
+
+
+def _two_specs(n: int = 10):
+    a = pdfgen.make_spec("columns", n=n, seed=31)
+    b = pdfgen.make_spec("columns", n=n, seed=32)
+    b.account_digits = a.account_digits[:-4] + str((int(a.account_digits[-4:]) + 1111) % 10000).zfill(4)
+    return a, b
+
+
+def test_combined_pdf_is_split_per_account(tmp_path):
+    a, b = _two_specs()
+    sts = reader.read_pdf_all(pdfgen.write_combined_pdf([a, b], tmp_path / "comb.pdf"))
+    assert len(sts) == 2
+    for st, spec in zip(sts, (a, b)):
+        assert st.status == "passed", st.problems
+        assert st.account == "xxxx" + spec.account_digits[-4:]
+        assert (st.period_start, st.period_end) == (spec.start, spec.end)
+        assert st.opening == spec.opening and st.closing == spec.closing
+        assert as_rows(st.transactions) == expected_rows(spec)
+
+
+def test_combined_pdf_over_several_pages(tmp_path):
+    a, b = _two_specs(n=60)
+    sts = reader.read_pdf_all(pdfgen.write_combined_pdf([a, b], tmp_path / "comb.pdf"))
+    assert [st.status for st in sts] == ["passed", "passed"]
+    assert sts[0].pages >= 2
+
+
+def test_other_account_mentioned_without_balances_is_not_a_statement(tmp_path):
+    a, b = _two_specs()
+    sts = reader.read_pdf_all(pdfgen.write_combined_pdf([a], tmp_path / "one.pdf", mention_other_account=True))
+    assert len(sts) == 1 and sts[0].status == "passed"
+
+
+def test_single_account_pdf_gives_one_statement(tmp_path):
+    spec = pdfgen.make_spec("columns", n=10, seed=33)
+    sts = reader.read_pdf_all(pdfgen.write_pdf(spec, tmp_path / "s.pdf"))
+    assert len(sts) == 1 and sts[0].status == "passed"

@@ -270,3 +270,20 @@ def test_missing_columns_named_from_our_list_only(tmp_path):
     mt = load_accountslist(p)
     assert "some_private_header" not in mt.missing_columns
     assert set(mt.missing_columns) == set(NEEDED) - {"account"}
+
+
+def test_combined_pdf_counts_two_statements_and_matches_both(tmp_path):
+    a = pdfgen.make_spec("columns", n=8, seed=41)
+    b = pdfgen.make_spec("columns", n=8, seed=42)
+    b.account_digits = a.account_digits[:-4] + str((int(a.account_digits[-4:]) + 1111) % 10000).zfill(4)
+    folder = folder_name(9, False)
+    (tmp_path / "raw" / "r2_dev" / folder).mkdir(parents=True)
+    pdfgen.write_combined_pdf([a, b], tmp_path / "raw" / "r2_dev" / folder / "combined.pdf")
+    write_mt_csv(tmp_path / "work" / "mt_csv" / folder / f"{folder}_accountslist.csv",
+                 [mt_row(a, BANK_A), mt_row(b, BANK_A)])
+    t = ev.evaluate(tmp_path, tmp_path / "out", REPO, workers=1)
+    assert t.pdfs["dev"] == 1 and t.statements["dev"] == 2 and t.split_pdfs["dev"] == 1
+    assert t.status["dev"] == {"passed": 2}
+    assert t.matched["dev"] == 2 and t.equal["dev"]["all four"] == 2
+    with open(tmp_path / "out" / "statements.tsv", encoding="utf-8") as f:
+        assert [r["statement"] for r in csv.DictReader(f, delimiter="\t")] == ["0", "1"]

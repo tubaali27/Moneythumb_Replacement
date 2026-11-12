@@ -383,3 +383,63 @@ def write_blank_pdf(path: Path) -> Path:
     c.showPage()
     c.save()
     return path
+
+
+def write_combined_pdf(specs: list[Spec], path: Path, mention_other_account: bool = False) -> Path:
+    """Several accounts in one PDF (a combined statement): one period at the top, then for each account an
+    'Account Number' line, its own beginning and ending balance, a column header and its rows.
+    All specs must share the period. mention_other_account adds a transfer line naming another account
+    (without balances), which must not start a new statement."""
+    c = canvas.Canvas(str(path), pagesize=letter)
+    c.setTitle("made-up combined statement")
+
+    def header():
+        p.text(50, "Date", bold=True)
+        p.text(100, "Description", bold=True)
+        p.text(380, "Deposits", right=True, bold=True)
+        p.text(460, "Withdrawals", right=True, bold=True)
+        p.text(550, "Balance", right=True, bold=True)
+        p.down()
+
+    p = _Pages(c, None)
+    s0 = specs[0]
+    p.text(50, "COMBINED STATEMENT OF ACCOUNTS", bold=True)
+    p.down()
+    p.text(50, "MADE UP TRADING LLC")
+    p.down()
+    p.text(50, f"Statement Period: {s0.start:%m/%d/%Y} - {s0.end:%m/%d/%Y}")
+    p.down(2)
+    for s in specs:
+        p.need(8)
+        p.text(50, "Business Checking", bold=True)
+        p.down()
+        p.text(50, f"Account Number: XXXXXX{s.account_digits[-4:]}")
+        p.down()
+        p.text(50, "Beginning Balance")
+        p.text(300, f"${money(s.opening)}" if s.opening >= 0 else f"-${money(s.opening)}", right=True)
+        p.down()
+        p.text(50, "Ending Balance")
+        p.text(300, f"${money(s.closing)}" if s.closing >= 0 else f"-${money(s.closing)}", right=True)
+        p.down(2)
+        p.header = header
+        header()
+        bal = s.opening
+        for t in s.txns:
+            p.need(len(t.lines))
+            bal += t.amount
+            p.text(50, f"{t.date:%m/%d}")
+            p.text(100, t.lines[0])
+            p.text(380 if t.amount > 0 else 460, money(t.amount), right=True)
+            p.text(550, money(bal) if bal >= 0 else f"-{money(bal)}", right=True)
+            for extra in t.lines[1:]:
+                p.down()
+                p.text(100, extra)
+            p.down()
+        if mention_other_account and s is specs[0]:
+            other = str((int(s.account_digits[-4:]) + 2222) % 10000).zfill(4)
+            p.text(50, f"Note: transfers to Account Number XXXXXX{other} are shown above")
+            p.down()
+        p.header = None
+        p.down()
+    p.finish()
+    return path
