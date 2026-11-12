@@ -410,3 +410,34 @@ def test_statement_with_unknown_layout_stays_no_layout():
     ws = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
     st = reader.read_lines(reader.group_lines(ws), 1)
     assert st.status == "not_read" and st.problems == ["no_layout"]
+
+
+def _returned_statement(closing: str, register_has_return: bool) -> reader.Statement:
+    rows = [[("Date", 60), ("Description", 160), ("Amount", 550)],
+            [("06/02", 60), ("DEPOSIT", 160), ("200.00", 550)]]
+    if register_has_return:
+        rows.append([("06/09", 60), ("RETURNED", 160), ("ITEM", 220), ("-40.00", 550)])
+    rows += [[("Items", 60), ("Returned", 120), ("Unpaid", 180)],
+             [("Date", 60), ("Description", 160), ("Amount", 550)],
+             [("06/08", 60), ("DEPOSITED", 160), ("ITEM", 220), ("40.00", 550)]]
+    words = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+             [("Beginning", 80), ("Balance", 120), ("1,000.00", 300)],
+             [("Ending", 80), ("Balance", 120), (closing, 300)]] + rows
+    ws = [w for i, r in enumerate(words) for w in _words(r, 100 + 14 * i)]
+    return reader.read_lines(reader.group_lines(ws), 1)
+
+
+def test_returned_items_listing_that_repeats_the_register_is_skipped():
+    """Found on dev: an 'items returned unpaid' section lists returns already in the register (other dates);
+    MoneyThumb does not count it. Skipped only because the statement then balances to the cent."""
+    st = _returned_statement("1,160.00", register_has_return=True)
+    assert st.status == "passed", st.problems
+    assert "returned_items_listing_skipped" in st.warnings
+    assert st.debits == Decimal("40.00")
+
+
+def test_returned_items_only_in_their_section_are_debits():
+    st = _returned_statement("1,160.00", register_has_return=False)
+    assert st.status == "passed", st.problems
+    assert "returned_items_listing_skipped" not in st.warnings
+    assert st.debits == Decimal("40.00")

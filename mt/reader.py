@@ -269,6 +269,7 @@ class Transaction:
     balance: Decimal | None
     page: int
     table: int = 0  # which column header it was read under (to find a table that repeats another)
+    returned_listing: bool = False  # read under a 'returned / unpaid items' heading
 
 
 @dataclass
@@ -327,6 +328,9 @@ def _header_columns(line: Line) -> list[tuple[str, Word]] | None:
     return cols or None
 
 
+RETURNED_WORDS = {"returned", "unpaid", "chargeback", "chargebacks"}
+
+
 def _heading_direction(line: Line) -> str | None:
     """A heading with no amounts and no date: sets the direction of the rows under it."""
     low = line.text.lower()
@@ -338,7 +342,7 @@ def _heading_direction(line: Line) -> str | None:
         return "ignore"
     toks = {re.sub(r"[^a-z]", "", w.text.lower()) for w in line.words}
     # returned / unpaid items are taken back out, even 'Deposited Items Returned': checked before credit words
-    if toks & {"returned", "unpaid", "chargeback", "chargebacks"}:
+    if toks & RETURNED_WORDS:
         return "debit"
     if any(k in low for k in CREDIT_HEAD):
         return "credit"
@@ -439,6 +443,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
             trace.append((decision, ln))
 
     table = 0
+    returned_section = False  # under a 'returned / unpaid items' heading
     queue = list(lines)
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
@@ -521,6 +526,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         if heading and date is None:
             note(f"heading_{heading}")
             mode, last = heading, None
+            returned_section = bool({re.sub(r"[^a-z]", "", w.text.lower()) for w in ln.words} & RETURNED_WORDS)
             if heading != "ignore":
                 cols = None if cols and all(k == "balance" for k, _ in cols) else cols
             continue
@@ -584,7 +590,8 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
                 else:
                     direction = "debit" if prefix else "credit"  # a check number first: a check paid
                 t = Transaction(date, " ".join(desc_words), abs(v), direction,
-                                balance if i == len(txn_amounts) - 1 else None, ln.page, table)
+                                balance if i == len(txn_amounts) - 1 else None, ln.page, table,
+                                returned_section)
                 st.transactions.append(t)
                 note(f"txn_{direction}")
                 last = t
@@ -599,6 +606,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         last = None
 
     _drop_repeated_tables(st)
+    _skip_returned_listing(st)
     if not st.transactions and st.opening is None and st.closing is None and _looks_like_form(texts):
         st.problems.append("not_statement")  # e.g. a funding application form in the same folder
         st.status = "not_read"
@@ -643,6 +651,23 @@ def _drop_repeated_tables(st: Statement, share: float = 0.9) -> None:
     if dropped:
         st.transactions = [t for t in st.transactions if t.table not in dropped]
         st.warnings.append("duplicate_table_skipped")
+
+
+def _skip_returned_listing(st: Statement) -> None:
+    """A 'returned / unpaid items' section can list returns already in the register (with other dates);
+    MoneyThumb does not count it then. Leave it out only if the statement does not balance with it and
+    balances to the cent without it; otherwise its rows stay debits."""
+    listed = [t for t in st.transactions if t.returned_listing]
+    if not listed or st.opening is None or st.closing is None:
+        return
+    if st.opening + st.credits - st.debits == st.closing:
+        return
+    rest = [t for t in st.transactions if not t.returned_listing]
+    cr = sum((t.amount for t in rest if t.direction == "credit"), Decimal(0))
+    dr = sum((t.amount for t in rest if t.direction == "debit"), Decimal(0))
+    if st.opening + cr - dr == st.closing:
+        st.transactions = rest
+        st.warnings.append("returned_items_listing_skipped")
 
 
 def _check(st: Statement) -> None:
