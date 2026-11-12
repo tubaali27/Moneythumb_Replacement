@@ -599,8 +599,22 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None) -> St
         last = None
 
     _drop_repeated_tables(st)
+    if not st.transactions and st.opening is None and st.closing is None and _looks_like_form(texts):
+        st.problems.append("not_statement")  # e.g. a funding application form in the same folder
+        st.status = "not_read"
+        return st
     _check(st)
     return st
+
+
+FORM_WORDS = {"application", "signature", "applicant"}
+STATEMENT_WORDS = {"balance", "statement", "deposits", "withdrawals", "debits", "credits"}
+
+
+def _looks_like_form(texts: list[str]) -> bool:
+    """A document with form words (application, signature) and no statement words: not a bank statement."""
+    toks = {re.sub(r"[^a-z]", "", t) for line in texts for t in line.lower().split()}
+    return bool(toks & FORM_WORDS) and not toks & STATEMENT_WORDS
 
 
 ROW_HINT = 14.0  # typical line height in points

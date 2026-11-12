@@ -394,3 +394,19 @@ def test_headings_without_usual_direction_words(heading, direction):
     st = reader.read_lines(reader.group_lines(ws), 1)
     assert st.status == "passed", st.problems
     assert st.transactions[-1].direction == direction
+
+
+def test_application_form_is_not_a_statement():
+    """A one-page form (application, signature, no balances) is labelled not_statement, not no_layout."""
+    rows = [[("FUNDING", 80), ("APPLICATION", 160)], [("Business", 80), ("Name", 120)],
+            [("Tax", 80), ("ID", 100)], [("Owner", 80), ("Signature", 140)], [("Date", 80)]]
+    ws = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(ws), 1)
+    assert st.status == "not_read" and st.problems == ["not_statement"]
+
+
+def test_statement_with_unknown_layout_stays_no_layout():
+    rows = [[("Account", 80), ("Statement", 140)], [("Balance", 80), ("on", 100), ("file", 120)]]
+    ws = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(ws), 1)
+    assert st.status == "not_read" and st.problems == ["no_layout"]
