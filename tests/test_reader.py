@@ -229,6 +229,58 @@ def test_period_over_three_lines_with_address_on_the_left(tmp_path):
     assert st.status == "passed", st.problems
 
 
+@pytest.mark.parametrize("start, end", [(dt.date(2026, 6, 1), dt.date(2026, 6, 30)),
+                                        (dt.date(2026, 5, 12), dt.date(2026, 6, 11))])
+def test_period_from_new_balance_as_of_date(start, end, tmp_path):
+    """No period line; only 'Your new balance as of 06/30/2026 is $X'. The end date is printed; the start is
+    estimated the way MoneyThumb's periods run (a calendar month, or one month back plus a day) and flagged."""
+    spec = pdfgen.make_spec("columns", n=12, seed=27, start=start, end=end, period_style="as_of")
+    st = read(spec, tmp_path)
+    assert (st.period_start, st.period_end) == (start, end)
+    assert "period_start_estimated" in st.warnings
+    assert st.status == "passed", st.problems
+    assert st.opening == spec.opening and st.closing == spec.closing
+    assert as_rows(st.transactions) == expected_rows(spec)
+
+
+def test_period_from_beginning_and_ending_balance_dates(tmp_path):
+    """'Beginning balance 6-01-26 $X' / 'Ending balance 6-30-26 $X': both dates printed, nothing estimated."""
+    spec = pdfgen.make_spec("columns", n=12, seed=28, period_style="balance_dates")
+    st = read(spec, tmp_path)
+    assert (st.period_start, st.period_end) == (spec.start, spec.end)
+    assert "period_start_estimated" not in st.warnings
+    assert st.status == "passed", st.problems
+    assert st.opening == spec.opening and st.closing == spec.closing
+
+
+@pytest.mark.parametrize(
+    "lines, want",
+    [
+        (["Your new balance as of 07/31/2026 is $1,000.00"], (dt.date(2026, 7, 1), dt.date(2026, 7, 31), True)),
+        (["Ending daily balance as of 07/14/26 500.00"], (dt.date(2026, 6, 15), dt.date(2026, 7, 14), True)),
+        (["Beginning balance 7-01-26 10.00", "Ending balance 7-31-26 20.00"],
+         (dt.date(2026, 7, 1), dt.date(2026, 7, 31), False)),
+        (["Feb 28 balance 1.00", "Ending balance 3-31-26 2.00"], (dt.date(2026, 3, 1), dt.date(2026, 3, 31), True)),
+        # no amount on the line: a date in a sentence, not a balance line
+        (["Your new balance as of 07/31/2026 will be shown online"], (None, None, False)),
+        # a beginning date alone gives no end
+        (["Beginning balance 7-01-26 10.00"], (None, None, False)),
+        # a list of daily ending balances: no single end date, so no period
+        (["Ending balance on 07/14/2026 5.00", "Ending balance on 07/15/2026 6.00"], (None, None, False)),
+        # interest rates 'as of' a date are not balances
+        (["Rates as of 07/31/2026 0.05%"], (None, None, False)),
+    ],
+)
+def test_period_from_balance_lines(lines, want):
+    assert reader.period_from_balance_lines(lines) == want
+
+
+def test_period_line_still_wins_over_balance_dates():
+    """The fallback runs only when no period was found, so statements that read today are unchanged."""
+    lines = ["Statement Period: 06/01/2026 - 06/30/2026", "Ending balance as of 06/15/2026 5.00"]
+    assert reader.find_period(lines) == (dt.date(2026, 6, 1), dt.date(2026, 6, 30))
+
+
 def test_checks_side_by_side_two_per_row(tmp_path):
     """'Date Check No. Amount Date Check No. Amount': a header with two Date columns is not a balance table,
     and each check keeps its own date. (Treating it as a balance table dropped 343 dev debit lines.)"""

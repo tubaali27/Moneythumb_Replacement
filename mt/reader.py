@@ -141,6 +141,9 @@ def parse_full_date(s: str) -> dt.date | None:
     m = _ISO_DATE.match(s)
     if m:
         return _safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.fullmatch(r"(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})", s)  # 7-31-26
+    if m:
+        return _safe_date(_year(m.group(3)), int(m.group(1)), int(m.group(2)))
     m = re.fullmatch(r"([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})", s)
     if m and _month_from_word(m.group(1)):
         return _safe_date(int(m.group(3)), _month_from_word(m.group(1)), int(m.group(2)))
@@ -180,6 +183,49 @@ def find_period_stacked(lines: list[str], span: int = 5) -> tuple[dt.date | None
                 if _valid_period(a, b):
                     return a, b
     return None, None
+
+
+_BAL_DATE = re.compile(
+    rf"\b(beginning|opening|previous|starting|ending|closing|new)(?:\s+\S+){{0,2}}?\s+balance\b"
+    rf"(?:\s+(?:as\s+of|on|at|for))?\s*:?\s*({_D_NUM}|\d{{1,2}}-\d{{1,2}}-(?:\d{{4}}|\d{{2}})|{_D_LONG})(?!\S)(.*)$",
+    re.IGNORECASE)
+
+
+def _estimated_start(end: dt.date) -> dt.date:
+    """MoneyThumb's periods are calendar months (06/01-06/30) or run from a day after the same day a month
+    back (05/12-06/11): the start for a statement that prints only its end date."""
+    if (end + dt.timedelta(days=1)).day == 1:
+        return end.replace(day=1)
+    prev_last = end.replace(day=1) - dt.timedelta(days=1)
+    return prev_last.replace(day=min(end.day, prev_last.day)) + dt.timedelta(days=1)
+
+
+def period_from_balance_lines(lines: list[str]) -> tuple[dt.date | None, dt.date | None, bool]:
+    """No period line: 'Beginning balance 7-01-26 $X' / 'Your new balance as of 07/31/2026 is $X'.
+    -> (start, end, start_estimated). A line counts only with an amount after the date; several different
+    ending dates (a daily balance list) give nothing. With no printed start, the start is estimated."""
+    opens: set[dt.date] = set()
+    closes: set[dt.date] = set()
+    for text in lines:
+        for m in _BAL_DATE.finditer(text):
+            d = parse_full_date(m.group(2))
+            if d is None or not any(parse_amount(t) is not None for t in m.group(3).split()):
+                continue
+            (opens if m.group(1).lower() in OPEN_WORDS else closes).add(d)
+    if len(closes) != 1:
+        return None, None, False
+    end = next(iter(closes))
+    if len(opens) == 1 and _valid_period(next(iter(opens)), end):
+        return next(iter(opens)), end, False
+    return _estimated_start(end), end, True
+
+
+def document_period(texts: list[str]) -> tuple[dt.date | None, dt.date | None, bool]:
+    """The printed period, else one from the balance lines: (start, end, start_estimated)."""
+    a, b = find_period(texts)
+    if b is not None:
+        return a, b, False
+    return period_from_balance_lines(texts)
 
 
 _ACCOUNT_TOKEN = re.compile(r"^[#:]?[\dXx*•\-]*\d{4}$")
@@ -431,7 +477,13 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
         return st
     texts = [ln.text for ln in lines]
     # one account of a combined statement: the period comes from the whole document
-    st.period_start, st.period_end = period if period and period[1] else find_period(texts)
+    if period and period[1]:
+        st.period_start, st.period_end = period[0], period[1]
+        estimated = len(period) > 2 and period[2]
+    else:
+        st.period_start, st.period_end, estimated = document_period(texts)
+    if estimated:
+        st.warnings.append("period_start_estimated")
     st.account = account or find_account(texts)
 
     cols: list[tuple[str, Word]] | None = None
@@ -744,7 +796,7 @@ def read_pdf_all(path: Path | str) -> list[Statement]:
     blocks = split_accounts(lines)
     if len(blocks) == 1:
         return [read_lines(lines, n_pages)]
-    period = find_period([ln.text for ln in lines])
+    period = document_period([ln.text for ln in lines])
     return [read_lines(block, n_pages, period=period, account=acct) for acct, block in blocks]
 
 

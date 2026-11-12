@@ -57,6 +57,7 @@ class Spec:
     # columns layout only:
     summary_style: str = "lines"  # lines | table (stacked header, amounts row below) | average (2 amounts a line)
     period_style: str = "one_line"  # one_line | stacked (start date, "through", end date on 3 lines, address left)
+    #   | as_of (no period; "Your new balance as of 06/30/2026 is $X") | balance_dates ("Ending balance 6-30-26 $X")
     closing_printed: Decimal | None = None  # None = the correct closing
     bad_balance_row: int | None = None  # print a wrong running balance on this row
 
@@ -194,6 +195,8 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
         p.down()
         p.text(50, "Account Number: XXXXXX" + s.account_digits[-4:])
         p.down(2)
+    elif s.period_style in ("as_of", "balance_dates"):  # no period line: the dates are on the balance lines
+        _top(p, "XXXXXX" + s.account_digits[-4:], "Account Summary")
     else:
         _top(p, "XXXXXX" + s.account_digits[-4:],
              f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
@@ -214,6 +217,18 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
         for x, v in [(110, s.opening), (260, s.credits), (410, s.debits), (550, closing)]:
             p.text(x, amt(v), right=True)
         p.down()
+    elif s.period_style == "as_of":
+        for label, v in [("Your previous balance was", s.opening),
+                         (f"Your new balance as of {s.end:%m/%d/%Y} is", closing)]:
+            p.text(50, label)
+            p.text(300, amt(v), right=True)
+            p.down()
+    elif s.period_style == "balance_dates":
+        for label, v in [(f"Beginning balance {s.start.month}-{s.start:%d-%y}", s.opening),
+                         (f"Ending balance {s.end.month}-{s.end:%d-%y}", closing)]:
+            p.text(50, label)
+            p.text(300, amt(v), right=True)
+            p.down()
     elif s.summary_style == "average":  # two labelled amounts on one line
         p.text(50, "Beginning Balance")
         p.text(200, amt(s.opening), right=True)
