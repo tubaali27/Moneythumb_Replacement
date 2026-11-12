@@ -133,6 +133,33 @@ def test_account_never_keeps_more_than_4_digits(tmp_path):
     assert spec.account_digits not in repr(st)
 
 
+@pytest.mark.parametrize("style", ["at_masked", "groups"])
+def test_account_number_styles(style, tmp_path):
+    """Found on dev (shapes only): '@XXXXXXXXXX@9999' masking, and 'Account number: 9999 9999 ...' in groups."""
+    spec = pdfgen.make_spec("columns", n=8, seed=29, account_style=style)
+    st = read(spec, tmp_path)
+    assert st.account == "xxxx" + spec.account_digits[-4:]
+    assert spec.account_digits not in repr(st)
+    assert st.status == "passed", st.problems
+
+
+@pytest.mark.parametrize(
+    "lines, want",
+    [
+        (["Account number: 1234 5678"], "xxxx5678"),
+        (["Acct No. 123 456 7890 Page 1 of 3"], "xxxx7890"),
+        (["Primary Account @XXXXXXXXXX@4321"], "xxxx4321"),
+        # groups that are too short are not an account number (a zip code and a street number)
+        (["Account number: 1234"], None),
+        # a transaction row (date and amount) that names another account is never the account line
+        (["06/05 Transfer to account XXXX9876 250.00", "Account Number: XXXX1234"], "xxxx1234"),
+        (["06/05/2026 Online transfer from account 1234567 1,250.00"], None),
+    ],
+)
+def test_find_account(lines, want):
+    assert reader.find_account(lines) == want
+
+
 # ---------------------------------------------------------------- helpers
 
 

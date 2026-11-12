@@ -58,6 +58,7 @@ class Spec:
     summary_style: str = "lines"  # lines | table (stacked header, amounts row below) | average (2 amounts a line)
     period_style: str = "one_line"  # one_line | stacked (start date, "through", end date on 3 lines, address left)
     #   | as_of (no period; "Your new balance as of 06/30/2026 is $X") | balance_dates ("Ending balance 6-30-26 $X")
+    account_style: str = "masked"  # masked (XXXXXX1234) | at_masked (@XXXXXX@1234) | groups (123 456 7890)
     closing_printed: Decimal | None = None  # None = the correct closing
     bad_balance_row: int | None = None  # print a wrong running balance on this row
 
@@ -198,8 +199,10 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
     elif s.period_style in ("as_of", "balance_dates"):  # no period line: the dates are on the balance lines
         _top(p, "XXXXXX" + s.account_digits[-4:], "Account Summary")
     else:
-        _top(p, "XXXXXX" + s.account_digits[-4:],
-             f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
+        d = s.account_digits
+        shown = {"masked": "XXXXXX" + d[-4:], "at_masked": "@XXXXXX@" + d[-4:],
+                 "groups": f"{d[:3]} {d[3:6]} {d[6:]}"}[s.account_style]
+        _top(p, shown, f"Statement Period: {s.start:%m/%d/%Y} - {s.end:%m/%d/%Y}")
     closing = s.closing_printed if s.closing_printed is not None else s.closing
 
     def amt(v: Decimal) -> str:

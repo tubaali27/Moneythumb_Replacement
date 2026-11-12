@@ -228,18 +228,32 @@ def document_period(texts: list[str]) -> tuple[dt.date | None, dt.date | None, b
     return period_from_balance_lines(texts)
 
 
-_ACCOUNT_TOKEN = re.compile(r"^[#:]?[\dXx*•\-]*\d{4}$")
+_MASK_CHARS = "Xx*•@"
+_ACCOUNT_TOKEN = re.compile(r"^[#:]?[\dXx*•@\-]*\d{4}$")
+# 'Account number: 1234 5678' / 'Acct No. 123 456 7890': the number printed in groups after its label
+_ACCOUNT_GROUPS = re.compile(r"\b(?:account|acct)\.?\s*(?:number|no\.?|#)\s*:?\s*((?:\d{3,4} ){1,5}\d{3,4})(?![\d.,/])",
+                             re.IGNORECASE)
+_TXN_ROW = re.compile(r"^\s*\d{1,2}/\d{1,2}(?:/\d{2,4})?\s")
 
 
 def find_account(lines: list[str]) -> str | None:
-    """'Account Number: XXXXXX1234' / '****1234' / full digits -> 'xxxx1234'. Never keeps more than 4 digits."""
+    """'Account Number: XXXXXX1234' / '****1234' / '@XXXX@1234' / full digits / digits in groups -> 'xxxx1234'.
+    Never keeps more than 4 digits. A transaction row (a date and an amount) that names an account is skipped:
+    that is a transfer to another account, not this statement's account."""
     for text in lines:
         low = text.lower()
+        if "account" not in low and "acct" not in low:
+            continue
+        if _TXN_ROW.match(text) and any(parse_amount(t) is not None for t in text.split()):
+            continue
+        m = _ACCOUNT_GROUPS.search(text)
+        if m and len(re.sub(r"\D", "", m.group(1))) >= 8:
+            return "xxxx" + re.sub(r"\D", "", m.group(1))[-4:]
         if "account" not in low:
             continue
         for tok in text.split():
             digits = sum(ch.isdigit() for ch in tok)
-            masked = any(ch in "Xx*•" for ch in tok)
+            masked = any(ch in _MASK_CHARS for ch in tok)
             if _ACCOUNT_TOKEN.match(tok) and (masked or digits >= 6):
                 return "xxxx" + re.sub(r"\D", "", tok)[-4:]
     return None
