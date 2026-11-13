@@ -126,16 +126,17 @@ def test_load_splits_and_samples(tmp_path):
     tc, td, vc, vd = load(tmp_path / "out" / "transactions.tsv.gz")
     assert tc and td and vc and vd
     assert {r["split"] for r in tc + td} == {"train"} and {r["split"] for r in vc + vd} == {"val"}
-    tc2, _, vc2, _ = load(tmp_path / "out" / "transactions.tsv.gz", credit_every=3)
+    every = {("credit", k): 3 for k in cat.CREDIT_KINDS}
+    tc2, _, vc2, _ = load(tmp_path / "out" / "transactions.tsv.gz", every)
     assert len(tc2) < len(tc) and len(vc2) == len(vc)  # July is always measured in full
-    assert load(tmp_path / "out" / "transactions.tsv.gz", credit_every=3)[0] == tc2  # same sample each run
+    assert load(tmp_path / "out" / "transactions.tsv.gz", every)[0] == tc2  # same sample each run
 
 
 def test_tool_end_to_end_counts_only(tmp_path):
     exp = fx.build_fake_export(tmp_path / "a.zip", records_per_month=6)
     labels.extract(exp.path, tmp_path / "work" / "labels", REPO)
     env = {"MT_DATA": str(tmp_path), "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")}
-    res = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "train_categories.py")],
+    res = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "train_categories.py"), "--measure", "val"],
                          capture_output=True, text=True, env=env, timeout=300)
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
@@ -153,3 +154,62 @@ def test_tool_refuses_model_folder_in_repo(tmp_path):
                          timeout=120)
     assert res.returncode == 2
     assert not (REPO / "models_should_not_exist").exists()
+
+
+def test_lender_found_from_a_phrase_in_a_new_description():
+    """The exact description was never seen; a learned phrase ('FAKELENDER ONE') still gives the lender."""
+    cr, dr = rows(600, 10)
+    model = cat.train(cr, dr)
+    assert model.lender_of("FAKELENDER ONE DAILY ACH 7781") == "Fakelender One"  # exact
+    assert model.lender_of("PAYMENT TO FAKELENDER ONE CORP REF 55") == "Fakelender One"  # phrase
+    assert model.lender_of("CARD PURCHASE SUPPLIES") == ""
+    assert "FAKELENDER ONE" in model.mca_phrases
+
+
+def test_phrase_needs_support_and_one_lender():
+    rows_ = [{"kind": "mca_out", "lender": "A", "description": "SHARED WORD ALPHA"}] * 6 + \
+            [{"kind": "mca_out", "lender": "B", "description": "SHARED WORD BETA"}] * 6 + \
+            [{"kind": "mca_out", "lender": "C", "description": "RARE GAMMA"}] * 2
+    lp, _ = cat.learn_phrases(rows_)
+    assert lp.get("ALPHA") == "A" and lp.get("BETA") == "B"
+    assert "SHARED WORD" not in lp  # two lenders
+    assert "GAMMA" not in lp  # too few rows
+
+
+def test_mca_phrase_must_be_mostly_on_mca_rows():
+    rows_ = [{"kind": "mca_out", "lender": "A", "description": "ACME FUNDING"}] * 6 + \
+            [{"kind": "other", "lender": "", "description": "ACME FUNDING"}] * 20
+    lp, mp = cat.learn_phrases(rows_)
+    assert "ACME" in lp and "ACME" not in mp
+
+
+def test_prior_correction_lowers_oversampled_classes():
+    texts = ["AAA"] * 50 + ["BBB"] * 50 + ["CCC"] * 50
+    labels = ["a"] * 50 + ["b"] * 50 + ["c"] * 50
+    plain = cat.fit_linear(texts, labels, ["a", "b", "c"])
+    fixed = cat.fit_linear(texts, labels, ["a", "b", "c"], rates={"a": 1.0, "b": 1 / 16, "c": 1 / 16})
+    i = fixed.classes.index("a")
+    assert fixed.intercept[i] == pytest.approx(plain.intercept[i] - np.log(16), abs=1e-4)
+    assert fixed.intercept[fixed.classes.index("b")] == pytest.approx(plain.intercept[plain.classes.index("b")], abs=1e-4)
+
+
+def test_tuning_slice_is_never_trained_on(tmp_path):
+    from mt.category_eval import is_tune
+    exp = fx.build_fake_export(tmp_path / "a.zip", records_per_month=20)
+    labels.extract(exp.path, tmp_path / "out", REPO)
+    tc, td, uc, ud = load(tmp_path / "out" / "transactions.tsv.gz", split="tune")
+    assert uc and all(is_tune(r) for r in uc + ud)
+    assert not any(is_tune(r) for r in tc + td)
+    tc2, td2, vc, _ = load(tmp_path / "out" / "transactions.tsv.gz", split="val")
+    assert (len(tc2), len(td2)) == (len(tc), len(td)) and all(r["split"] == "val" for r in vc)
+
+
+def test_in_train_groups_only_for_july_rows():
+    """The 'application in train' flag is set for July rows only; tuning-slice rows get the 'all' line only."""
+    cr, dr = rows(300, 11)
+    model = cat.train(cr, dr)
+    tune_c, tune_d = rows(60, 12)  # split "train": like the tuning slice
+    s = measure(model, tune_c, tune_d)
+    assert {g for g, _ in s.months} == {"all"}
+    val_c, val_d = rows(60, 13, "val")
+    assert {g for g, _ in measure(model, val_c, val_d).months} == {"all", "application not in train"}

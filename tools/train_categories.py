@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))  # -I leaves the repository off sys.path; add it explicitly
 
 from mt import categories as cat  # noqa: E402
-from mt.category_eval import load, measure, report  # noqa: E402
+from mt.category_eval import DEFAULT_EVERY, load, measure, rates, report  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -28,8 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Train and measure the category model (counts only).")
     p.add_argument("--labels", type=Path, default=data / "work" / "labels" / "transactions.tsv.gz")
     p.add_argument("--models", type=Path, default=data / "work" / "models")
-    p.add_argument("--credit-every", type=int, default=1, help="keep 1 in N training credits")
-    p.add_argument("--debit-every", type=int, default=1, help="keep 1 in N training debits")
+    p.add_argument("--measure", choices=["tune", "val"], default="tune",
+                   help="tune: the tuning slice of the training months (default); val: July 2026")
+    p.add_argument("--scale", type=float, default=1.0, help="multiply the default 1-in-N sample sizes")
     p.add_argument("--max-rows", type=int, default=None, help="read only the first N rows (quick tries)")
     args = p.parse_args(argv)
     repo_r = REPO.resolve()
@@ -41,13 +42,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     start = time.monotonic()
     try:
-        tc, td, vc, vd = load(args.labels, args.credit_every, args.debit_every, args.max_rows)
+        every = {k: max(1, round(v * args.scale)) for k, v in DEFAULT_EVERY.items()}
+        tc, td, vc, vd = load(args.labels, every, args.max_rows, args.measure)
+        say(f"Measuring on: {'July 2026' if args.measure == 'val' else 'tuning slice of the training months'}")
         say(f"Loaded in {time.monotonic() - start:.0f} s.")
         prec = cat.rule_precision(td)
         for kind, (n, ok) in prec.items():
             say(f"Rule '{kind}' on training debits: fires {n}, MoneyThumb agrees {ok}")
-        model = cat.train(tc, td)
-        say(f"Rules kept: {', '.join(model.rules) or 'none'}   lender keys learned: {len(model.lenders)}")
+        model = cat.train(tc, td, rates=rates(every))
+        say(f"Rules kept: {', '.join(model.rules) or 'none'}   lender keys learned: {len(model.lenders)}   "
+            f"lender phrases: {len(model.lender_phrases)}   MCA phrases: {len(model.mca_phrases)}")
         model.save(args.models)
         scores = measure(cat.Model.load(args.models), vc, vd)  # measure the saved arrays, not the live object
     except Exception as exc:  # never print a message or traceback: they can hold data

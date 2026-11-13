@@ -75,10 +75,19 @@ def amount_tokens(amount: Decimal | None) -> list[str]:
     return out
 
 
-def features_text(description: str, memo: str = "", type_: str = "", amount: Decimal | None = None) -> str:
+def features_text(description: str, memo: str = "", type_: str = "", amount: Decimal | None = None,
+                  mca_phrase: bool = False) -> str:
     words = norm_text(description, memo).split()
     extra = [f"TYPE_{norm_text(type_).replace(' ', '_')}"] if type_ else []
+    if mca_phrase:
+        extra.append("HAS_MCA_PHRASE")
     return " ".join(words + extra + amount_tokens(amount))
+
+
+def phrases(description: str, max_n: int = 3) -> set[str]:
+    """Word 1- to 3-grams of the lender key (numbers left out)."""
+    w = lender_key(description).split()
+    return {" ".join(w[i:i + n]) for n in range(1, max_n + 1) for i in range(len(w) - n + 1)}
 
 
 def lender_key(description: str) -> str:
@@ -125,7 +134,10 @@ class Linear:
         return [self.classes[i] for i in s.argmax(axis=1)]
 
 
-def fit_linear(texts: list[str], labels: list[str], classes: list[str], seed: int = 0) -> Linear:
+def fit_linear(texts: list[str], labels: list[str], classes: list[str], seed: int = 0,
+               rates: dict[str, float] | None = None) -> Linear:
+    """rates: share of each class's rows that were kept in the training sample. A class kept more often than
+    the others looks more common than it is; its score is lowered by log(rate / lowest rate) to undo that."""
     present = [c for c in classes if c in set(labels)]
     if len(present) < 2:  # nothing to learn: always that class (or the first one when there are no rows)
         one = present or classes[:1]
@@ -133,7 +145,12 @@ def fit_linear(texts: list[str], labels: list[str], classes: list[str], seed: in
     m = SGDClassifier(loss="log_loss", alpha=1e-6, max_iter=15, tol=1e-4, random_state=seed,
                       class_weight=None)
     m.fit(_VEC.transform(texts), labels)
-    return Linear.from_sgd(m, present)
+    lin = Linear.from_sgd(m, present)
+    if rates and lin.coef.shape[0] > 1:
+        low = min(rates.get(c, 1.0) for c in lin.classes)
+        lin.intercept = (lin.intercept - np.log(np.array([rates.get(c, 1.0) / low for c in lin.classes]))
+                         ).astype(np.float32)
+    return lin
 
 
 @dataclass
@@ -143,10 +160,28 @@ class Model:
     debit_kind: Linear
     rules: list[str]  # kinds whose rule is kept
     lenders: dict[str, str] = field(default_factory=dict)  # lender_key -> lender
+    lender_phrases: dict[str, str] = field(default_factory=dict)  # phrase -> lender
+    mca_phrases: list[str] = field(default_factory=list)  # phrases mostly seen on MCA rows
+
+    def lender_of(self, description: str) -> str:
+        """The exact description's lender, else the lender of the longest known phrase in it."""
+        exact = self.lenders.get(lender_key(description))
+        if exact:
+            return exact
+        hits = [p for p in phrases(description) if p in self.lender_phrases]
+        if not hits:
+            return ""
+        return self.lender_phrases[max(hits, key=lambda p: (len(p.split()), len(p), p))]
+
+    def texts(self, rows: list[dict]) -> list[str]:
+        mca = set(self.mca_phrases)
+        return [features_text(r["description"], r.get("memo", ""), r.get("type", ""), to_decimal(r["amount"]),
+                              bool(mca and phrases(r["description"]) & mca)) for r in rows]
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
-        arrays, meta = {}, {"n_features": N_FEATURES, "rules": self.rules, "lenders": self.lenders, "models": {}}
+        arrays, meta = {}, {"n_features": N_FEATURES, "rules": self.rules, "lenders": self.lenders,
+                            "lender_phrases": self.lender_phrases, "mca_phrases": self.mca_phrases, "models": {}}
         for name in ("credit_true", "credit_kind", "debit_kind"):
             lin: Linear = getattr(self, name)
             arrays[f"{name}_coef"] = lin.coef
@@ -162,29 +197,26 @@ class Model:
             raise ValueError("model was saved with another feature size")
         with np.load(folder / "categories.npz", allow_pickle=False) as z:
             lins = {n: Linear(meta["models"][n], z[f"{n}_coef"], z[f"{n}_intercept"]) for n in meta["models"]}
-        return cls(lins["credit_true"], lins["credit_kind"], lins["debit_kind"], meta["rules"], meta["lenders"])
+        return cls(lins["credit_true"], lins["credit_kind"], lins["debit_kind"], meta["rules"], meta["lenders"],
+                   meta.get("lender_phrases", {}), meta.get("mca_phrases", []))
 
     # ------------------------------------------------------------------ predict
     def credits(self, rows: list[dict]) -> list[tuple[bool, str, str]]:
         """rows: dicts with description, memo, type, amount -> (true, kind, lender)."""
-        texts = [features_text(r["description"], r.get("memo", ""), r.get("type", ""), to_decimal(r["amount"]))
-                 for r in rows]
+        texts = self.texts(rows)
         trues = self.credit_true.predict(texts)
         kinds = self.credit_kind.predict(texts)
-        return [(t == "true" and k == TRUE_ONLY_KIND, k,
-                 self.lenders.get(lender_key(r["description"]), "") if k == "mca_in" else "")
+        return [(t == "true" and k == TRUE_ONLY_KIND, k, self.lender_of(r["description"]) if k == "mca_in" else "")
                 for r, t, k in zip(rows, trues, kinds)]
 
     def debits(self, rows: list[dict]) -> list[tuple[str, str]]:
-        texts = [features_text(r["description"], r.get("memo", ""), r.get("type", ""), to_decimal(r["amount"]))
-                 for r in rows]
-        kinds = self.debit_kind.predict(texts)
+        kinds = self.debit_kind.predict(self.texts(rows))
         out = []
         for r, k in zip(rows, kinds):
             ruled = rule_kind(r["description"], r.get("memo", ""))
             if ruled in self.rules:
                 k = ruled
-            out.append((k, self.lenders.get(lender_key(r["description"]), "") if k == "mca_out" else ""))
+            out.append((k, self.lender_of(r["description"]) if k == "mca_out" else ""))
         return out
 
 
@@ -202,6 +234,31 @@ def learn_lenders(rows: list[dict], min_share: float = 0.8) -> dict[str, str]:
     return out
 
 
+def learn_phrases(rows: list[dict], min_support: int = 5, min_share: float = 0.9,
+                  min_mca_share: float = 0.5) -> tuple[dict[str, str], list[str]]:
+    """From training rows (credits and debits with kind and lender):
+    - lender phrases: a phrase seen on MCA rows at least min_support times, with one lender min_share of them;
+    - MCA phrases: lender phrases that are on MCA rows at least min_mca_share of all the rows they are on."""
+    per: dict[str, Counter] = defaultdict(Counter)
+    for r in rows:
+        if r["kind"] in ("mca_in", "mca_out") and r.get("lender"):
+            for p in phrases(r["description"]):
+                per[p][r["lender"]] += 1
+    lender_phrases = {}
+    for p, c in per.items():
+        lender, n = c.most_common(1)[0]
+        total = sum(c.values())
+        if total >= min_support and n >= min_share * total and re.search(r"[A-Z]{3}", p):
+            lender_phrases[p] = lender
+    on_all: Counter = Counter()
+    for r in rows:
+        for p in phrases(r["description"]) & lender_phrases.keys():
+            on_all[p] += 1
+    mca_phrases = sorted(p for p in lender_phrases
+                         if on_all[p] and sum(per[p].values()) >= min_mca_share * on_all[p])
+    return lender_phrases, mca_phrases
+
+
 def rule_precision(rows: list[dict]) -> dict[str, tuple[int, int]]:
     """For each debit rule: (rows it fires on, of which MoneyThumb gave the same kind)."""
     out: dict[str, list[int]] = {kind: [0, 0] for _, kind in DEBIT_RULES}
@@ -213,19 +270,24 @@ def rule_precision(rows: list[dict]) -> dict[str, tuple[int, int]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
-def train(credit_rows: list[dict], debit_rows: list[dict], min_rule_precision: float = 0.99, seed: int = 0) -> Model:
-    def texts(rows):
-        return [features_text(r["description"], r.get("memo", ""), r.get("type", ""), to_decimal(r["amount"]))
-                for r in rows]
-    ct = texts(credit_rows)
-    dt_ = texts(debit_rows)
+def train(credit_rows: list[dict], debit_rows: list[dict], min_rule_precision: float = 0.99, seed: int = 0,
+          rates: dict[tuple[str, str], float] | None = None) -> Model:
+    """rates: (side, kind) -> share of those rows kept in the training sample (1.0 when not given)."""
+    rates = rates or {}
+    mca_rows = [r for r in credit_rows + debit_rows if r["kind"] in ("mca_in", "mca_out")]
+    lender_phrases, mca_phrases = learn_phrases(credit_rows + debit_rows)
+    model = Model(None, None, None, [], learn_lenders(mca_rows), lender_phrases, mca_phrases)
+    ct = model.texts(credit_rows)
+    dt_ = model.texts(debit_rows)
     others = [i for i, r in enumerate(credit_rows) if r["kind"] == TRUE_ONLY_KIND]
     credit_true = fit_linear([ct[i] for i in others],
                              ["true" if credit_rows[i]["true"] in ("1", 1, True) else "untrue" for i in others],
                              TRUE_LABELS, seed)
-    credit_kind = fit_linear(ct, [r["kind"] for r in credit_rows], CREDIT_KINDS, seed)
-    debit_kind = fit_linear(dt_, [r["kind"] for r in debit_rows], DEBIT_KINDS, seed)
+    model.credit_true = credit_true
+    model.credit_kind = fit_linear(ct, [r["kind"] for r in credit_rows], CREDIT_KINDS, seed,
+                                   {k: rates.get(("credit", k), 1.0) for k in CREDIT_KINDS})
+    model.debit_kind = fit_linear(dt_, [r["kind"] for r in debit_rows], DEBIT_KINDS, seed,
+                                  {k: rates.get(("debit", k), 1.0) for k in DEBIT_KINDS})
     prec = rule_precision(debit_rows)
-    rules = [k for k, (n, ok) in prec.items() if n and ok / n >= min_rule_precision]
-    lenders = learn_lenders([r for r in credit_rows + debit_rows if r["kind"] in ("mca_in", "mca_out")])
-    return Model(credit_true, credit_kind, debit_kind, rules, lenders)
+    model.rules = [k for k, (n, ok) in prec.items() if n and ok / n >= min_rule_precision]
+    return model
