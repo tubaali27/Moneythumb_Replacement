@@ -23,7 +23,7 @@ MONTH = re.compile(
 MEMBER = re.compile(r"^statementdata/statementdata_\d{4}-\d{2}(?:_upto_\d{4}-\d{2}-\d{2})?\.jsonl\.gz$")
 
 TABLE_SECTIONS = [s for s in fx.SECTION_ORDER if s not in ("metrics", "_metadata")]
-DEBIT_SECTIONS = ["xferotrans", "nsftrans", "overtrans", "returnedtrans"]
+DEBIT_SECTIONS = ["xferotrans", "nsftrans", "overtrans"]  # returnedtrans rows are credits (real export)
 
 
 @pytest.fixture(scope="module")
@@ -185,7 +185,7 @@ def test_transaction_formats(export):
                 assert ISO.match(r["date"])
         for name in DEBIT_SECTIONS:
             assert all(r["amount"].startswith("-") for r in data[name]["data"])
-        for name in ("credittrans", "truecredittrans", "untruecredittrans", "xferitrans"):
+        for name in ("credittrans", "truecredittrans", "untruecredittrans", "xferitrans", "returnedtrans"):
             assert all(not r["amount"].startswith("-") for r in data[name]["data"])
         mca = data["mcatrans"]["data"]
         assert mca and all(r["lender"] for r in mca)

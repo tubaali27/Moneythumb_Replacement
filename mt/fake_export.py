@@ -274,7 +274,8 @@ def _make_statement(rng: random.Random, account: int, year: int, month: int, ope
     if rng.random() < 0.3:
         add(Txn(account, rng.choice(weekdays), -Decimal("36.00"), "OVERDRAFT FEE", "overdraft"))
     if rng.random() < 0.3:
-        add(Txn(account, rng.choice(weekdays), -_money(rng, 50, 400), "RETURNED DEPOSIT ITEM", "returned"))
+        # as in the real export: a returned item is a credit (back into the account), counted as non-true
+        add(Txn(account, rng.choice(weekdays), _money(rng, 50, 400), "RETURNED ITEM CREDIT", "returned"))
     add(Txn(account, rng.choice(days), Decimal("0.45"), "INTEREST PAID", "revenue"))  # exercises ".45"
     st.txns.sort(key=lambda t: t.date)
     return st
@@ -575,7 +576,7 @@ def _accountslist_row(rng: random.Random, s: Statement, n: int, labels: list[str
         "#_nsf's": count(lambda t: t.kind == "nsf"),
         "total_overdraft_amount": fmt_amount(-total(lambda t: t.kind == "overdraft")),
         "#_od's": count(lambda t: t.kind == "overdraft"),
-        "total_returns": fmt_amount(-total(lambda t: t.kind == "returned")),
+        "total_returns": fmt_amount(total(lambda t: t.kind == "returned")),
         "#_of_returns": count(lambda t: t.kind == "returned"),
         "net_cashflow": fmt_amount(s.credits - s.debits),
         "min_balance": fmt_amount(min(balances)),
