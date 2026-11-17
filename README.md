@@ -20,3 +20,8 @@ git config core.hooksPath .githooks
 
 The pre-commit hook (`tools/check_commit.py`) refuses data file types, files over 1 MB, and anything that looks
 like a key, token, SSN, card or long account number. CI runs the same check, the tests and `pip-audit`.
+
+## Running
+
+See `RUNNING.md` (one command: PDFs -> one MoneyThumb-shaped JSON per application). Progress and
+results: `docs/PROGRESS.md`.

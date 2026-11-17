@@ -12,7 +12,7 @@ Totals and percentages only. No data, names or account numbers. Updated with eac
 | 4 | Measure and improve the reader on the dev applications | done (more possible later) |
 | 5 | Transaction categories | done (more possible later) |
 | 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | first version done; metrics being improved |
-| 7 | One command to run everything, RUNNING.md | to do |
+| 7 | One command to run everything, RUNNING.md | done |
 | - | Final run on the test set (Aug-Sep 2026), totals compared | at the end |
 
 ## Step 2: export index
@@ -86,6 +86,24 @@ daily cash flow.)
 Findings: daily balance rows are business days (weekdays minus US bank holidays), daily cash flow rows are every
 calendar day; "monthly" metrics are totals / months rounded to whole dollars, second value x 12, where
 months = calendar days of the whole period / 30, rounded.
+
+## Step 7: one command, end to end
+
+`tools/run_pipeline.py <pdf folder> <output folder>` runs everything and writes one JSON per application (see
+RUNNING.md). Only statements that pass the balance check are used; the others are left out and flagged in
+`_metadata`. Code checks (tests): no network modules anywhere; only the screen prints.
+
+Dev applications (141 folders, 670 PDFs), PDFs -> JSON -> compared with MoneyThumb's statement totals:
+
+| | Count |
+|---|---|
+| Statements that passed the balance check | 318 (185 failed, 173 not read) |
+| Matched to a MoneyThumb statement (account + start date) | 258 |
+| ... equal on opening, closing, credits and debits | **258 of 258** |
+| Passed but not matched (mostly no account number found) | 60 |
+
+The dev applications are not in the export, so their 27 metrics cannot be compared; the metric logic is measured
+on July 2026 (Step 6).
 
 ## Safety
 
