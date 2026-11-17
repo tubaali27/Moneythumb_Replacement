@@ -86,7 +86,7 @@ def test_monthly_mca():
     (r,) = rows(build([s]), "monthlymca")
     assert (r["deposit_total"], r["withdrawal_total"], r["withdrawal_count"]) == ("5000.00", "-491.00", "2")
     assert r["latest_withdrawal_amount"] == "-245.50" and r["work_days"] == "21"
-    assert r["deposit_dates"] == "6-1-2026"
+    assert r["deposit_dates"] == "2026-06-01"  # export: YYYY-MM-DD, comma-separated
 
 
 def test_monthly_metrics_round_to_dollars_and_year_is_12_times():
@@ -101,6 +101,9 @@ def test_monthly_metrics_round_to_dollars_and_year_is_12_times():
     assert met["Total Revenue"][1] == "151.20"  # net cash flow
     assert met["MCA Withhold Percent"][2] == "0%"
     assert met["Minimum Monthly True Revenue"][1] == "100.40"
+    assert met["Average Monthly Net Revenue"][1:] == ["50.00", "600.00"]  # half of True Revenue (100.00)
+    assert met["Average True Revenue (Recent)"][1] == "100.40"  # same average, kept in cents
+    assert met["DTI Percent"][1] == "0%"  # no debt
 
 
 def test_compare_with_itself_agrees_everywhere():
@@ -131,3 +134,20 @@ def test_report_never_names_an_account():
     assert "other column (named after an account)" in out
     assert not FLAG.search(out)
     assert field_kind("4321_true_cash_flow") == "true_cash_flow"
+
+
+def test_low_days_are_balance_rows_below_100():
+    s = stmt(opening="150.00", txns=[Txn(dt.date(2026, 6, 15), Dec("-60.00"), "FEE")])  # 90.00 from the 15th
+    data = build([s])
+    (row,) = data["accountslist"]["data"]
+    assert row["low_days"] == "11"  # June 15-30 business days, without Juneteenth
+    met = {r[0]: r for r in data["metrics"]["metricdata"]}
+    assert met["Low Days"][2] == "11"
+
+
+def test_dti_and_average_daily_cash_flow():
+    s = stmt(txns=[Txn(dt.date(2026, 6, 2), Dec("1000.00"), "SALES", true=True),
+                   Txn(dt.date(2026, 6, 9), Dec("-100.00"), "ACH", kind="mca_out", lender="Fakelender One")])
+    met = {r[0]: r for r in build([s])["metrics"]["metricdata"]}
+    assert met["DTI Percent"][1] == "10%"  # 100 debt / 1000 monthly Revenue
+    assert met["Average Daily Cash Flow"][1] == "42.86"  # (1000 - 100) / 21 business days

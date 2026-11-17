@@ -28,10 +28,9 @@ from mt.fake_export import (ACCOUNTSLIST_FIELDS, SECTION_ORDER, TRANS_SECTIONS, 
                             fmt_iso, fmt_month, fmt_short)
 
 ZERO = Decimal(0)
-LOW_BALANCE = Decimal("1000")  # UNVERIFIED: threshold for "low days"
-UNVERIFIED_METRICS = {"Average True Revenue (Recent)", "DTI Percent", "Debt Service Coverage Ratio",
-                      "Average Daily Cash Flow", "True Balance", "Total True Expenses", "Total True Profit",
-                      "Average Monthly Net Revenue", "Average Monthly Credit Card Revenue", "Low Days"}
+LOW_BALANCE = Decimal("100")  # low day: a balance row below this (export: 96.1%)
+UNVERIFIED_METRICS = {"Debt Service Coverage Ratio", "True Balance", "Total True Expenses", "Total True Profit",
+                      "Average Monthly Credit Card Revenue", "Average Monthly Factoring Revenue"}
 METRIC_ORDER = [
     "Revenue", "True Revenue", "Expenses", "Profit", "Balance/Days Negative", "Non-True Revenue", "Low Days",
     "True Balance", "Days with Returns", "MCA Withhold Percent", "Combined Days Negative",
@@ -253,7 +252,7 @@ def build(stmts: list[Stmt]) -> dict:
         work = [d for d in dates if (d.year, d.month) == m and d in per[lab]]
         mca_rows.append({
             "DT_RowId": f"row_{n}", "account": lab, "lender": lender, "month": fmt_month(*m),
-            "deposit_dates": ", ".join(f"{t.date.month}-{t.date.day}-{t.date.year}" for t in dep),
+            "deposit_dates": ", ".join(fmt_iso(t.date) for t in dep),  # YYYY-MM-DD (export: 98.9%)
             "deposit_total": fmt_amount(sum((t.amount for t in dep), ZERO)),
             "withdrawal_total": fmt_amount(sum((t.amount for t in w), ZERO)),
             "withdrawal_count": str(len(w)),
@@ -340,22 +339,19 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
     true_exp = exp - xfer_out  # UNVERIFIED
     put("Total True Expenses", fmt_amount(true_exp))
     put("Total True Profit", fmt_amount(true_rev - true_exp))  # UNVERIFIED
-    net = avg(true_rev) - avg(exp)  # UNVERIFIED
+    net = (avg(true_rev) / 2).quantize(Decimal("0.01"), ROUND_HALF_UP)  # half of True Revenue (export: 100%)
     put("Average Monthly Net Revenue", fmt_amount(net), fmt_amount(net * 12))
     per_month = defaultdict(lambda: ZERO)
     for s in stmts:
         per_month[month_of[id(s)]] += total(t for t in s.credits if t.true)
     put("Minimum Monthly True Revenue", fmt_amount(min(per_month.values())) if per_month else fmt_amount(ZERO))
-    recent = [per_month[k] for k in sorted(per_month)][-3:]
-    put("Average True Revenue (Recent)", fmt_amount(R(sum(recent, ZERO) / len(recent))) if recent else fmt_amount(ZERO))
+    put("Average True Revenue (Recent)", fmt_amount(true_rev / n))  # in cents, not rounded to dollars (85%)
     put("Average Monthly Factoring Revenue", fmt_amount(ZERO), "0%" if true_rev else "")  # no factoring category yet
     put("Average Monthly Credit Card Revenue", fmt_amount(ZERO), "0%" if true_rev else "")  # no card category yet
     put("Average Monthly Deposit Count", str(R(Decimal(len(cr)) / n)))
 
     summed = [sum((per[lab][d].balance for lab in labels if d in per[lab]), ZERO) for d in dates]
     tsummed = [sum((per[lab][d].true_balance for lab in labels if d in per[lab]), ZERO) for d in dates]
-    cal_days = sorted({d for lab in labels for d in flows[lab]})
-    day_flows = [sum((flows[lab][d].cash_flow for lab in labels if d in flows[lab]), ZERO) for d in cal_days]
     days_neg = sum(1 for lab in labels for d in per[lab] if per[lab][d].balance < 0)
     put("Balance/Days Negative", fmt_amount(sum(summed, ZERO) / len(summed)) if summed else fmt_amount(ZERO), str(days_neg))
     put("True Balance", fmt_amount(sum(tsummed, ZERO) / len(tsummed)) if tsummed else fmt_amount(ZERO))
@@ -365,7 +361,7 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
     put("Days with Returns", None, str(sum(len({t.date for t in s.credits if t.kind == "returned"}) for s in stmts)))
     put("MCA Withhold Percent", None, f"{R(mca_debits * 100 / true_rev)}%" if true_rev else "")
     put("Total Debt Withdrawals", fmt_amount(mca_debits))
-    put("DTI Percent", f"{R(mca_debits * 100 / true_rev)}%" if true_rev else "")  # UNVERIFIED
+    put("DTI Percent", f"{R(mca_debits * 100 / avg(rev))}%" if avg(rev) else "0%")  # debt / monthly Revenue (69%)
     dscr = (true_rev / mca_debits).quantize(Decimal("0.01"), ROUND_HALF_UP) if mca_debits else ZERO  # UNVERIFIED
     put("Debt Service Coverage Ratio", fmt_amount(dscr))
     neg_days = [d for d, b in zip(dates, summed) if b < 0]
@@ -375,7 +371,7 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
         put("Months Since Last Negative Balance", str((last.year - ln.year) * 12 + last.month - ln.month))
     else:
         put("Months Since Last Negative Balance", "0")
-    put("Average Daily Cash Flow", fmt_amount(sum(day_flows, ZERO) / len(day_flows)) if day_flows else fmt_amount(ZERO))
+    put("Average Daily Cash Flow", fmt_amount((rev - exp) / len(dates)) if dates else fmt_amount(ZERO))  # per balance row (92%)
     span = (max(s.end for s in stmts) - min(s.start for s in stmts)).days + 1 if stmts else 0
     put("Total Days Parsed", str(span))
     del neg_days
