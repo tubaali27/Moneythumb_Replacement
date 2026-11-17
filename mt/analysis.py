@@ -12,7 +12,8 @@ Rules were checked against the export by counts before building (training month,
 - negative days per month: rows with a negative balance; lists of MM/DD/YYYY dates (94-100%).
 - monthly MCA per (account, lender, month): totals and counts 100%, work days = business days of the month
   inside the statements (97.8%).
-- "monthly" metrics: total / statement months rounded to whole dollars, second value x 12 (91-100%).
+- "monthly" metrics: total / months rounded to whole dollars, second value x 12; months = calendar days of the
+  whole period / 30, rounded (98.6%).
 Metrics marked UNVERIFIED have no rule that agrees well yet; the comparison command reports them on their own.
 """
 
@@ -312,6 +313,15 @@ def _account_row(s: Stmt, days: dict[dt.date, Day], n: int) -> dict:
     return row
 
 
+def month_count(stmts: list[Stmt]) -> int:
+    """Months for the "monthly" metrics: calendar days from the first statement start to the last statement end,
+    / 30, rounded (export: 98.6% of records; distinct statement months gave 90%)."""
+    if not stmts:
+        return 1
+    days = (max(s.end for s in stmts) - min(s.start for s in stmts)).days + 1
+    return max(1, int(R(Decimal(days) / 30)))
+
+
 def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str], flows: dict) -> list[list]:
     cr = [t for s in stmts for t in s.credits]
     dr = [t for s in stmts for t in s.debits]
@@ -321,7 +331,7 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
     mca_debits = -total(t for t in dr if t.kind == "mca_out")
     xfer_out = -total(t for t in dr if t.kind == "xfer_out")
     month_of = {id(s): statement_month(s) for s in stmts}
-    n = len(set(month_of.values())) or 1
+    n = month_count(stmts)
     avg = lambda x: R(x / n)
     out: dict[str, list] = {}
 

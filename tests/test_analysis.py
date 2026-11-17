@@ -151,3 +151,17 @@ def test_dti_and_average_daily_cash_flow():
     met = {r[0]: r for r in build([s])["metrics"]["metricdata"]}
     assert met["DTI Percent"][1] == "10%"  # 100 debt / 1000 monthly Revenue
     assert met["Average Daily Cash Flow"][1] == "42.86"  # (1000 - 100) / 21 business days
+
+
+def test_month_count_is_days_of_the_whole_period_over_30():
+    """Two accounts with statements in 5 different months, but the period is 126 days: MoneyThumb divides by 4
+    (export: 98.6% with days / 30, 90% with distinct statement months)."""
+    from mt.analysis import month_count
+    a = [stmt("xxxx1234", 0, dt.date(2026, 2, 10), dt.date(2026, 3, 14)),
+         stmt("xxxx1234", 0, dt.date(2026, 3, 15), dt.date(2026, 4, 14)),
+         stmt("xxxx1234", 0, dt.date(2026, 4, 15), dt.date(2026, 5, 14)),
+         stmt("xxxx1234", 0, dt.date(2026, 5, 15), dt.date(2026, 6, 15)),
+         stmt("xxxx5678", 1, dt.date(2026, 6, 1), dt.date(2026, 6, 15))]
+    assert len({statement_month(s) for s in a}) == 5
+    assert month_count(a) == 4  # Feb 10 - Jun 15 = 126 days -> 4.2 -> 4
+    assert month_count(a[:1]) == 1
