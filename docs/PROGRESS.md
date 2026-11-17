@@ -78,12 +78,14 @@ daily cash flow.)
 | Negative-day date lists | 98.4% |
 | Monthly MCA totals, counts, deposit dates | 99.8-100% |
 | Statement totals (credits, true credits, MCA, NSF, returns) | 99-100% |
-| Revenue / True Revenue / Expenses (monthly averages) | 74-84% |
+| Revenue / True Revenue / Non-True Revenue (monthly averages) | 97.2% / 97.6% / 98.4% |
+| Expenses / Profit (limited by rebuilt debits) | 88.5% / 88.2% |
 | Total Days Parsed, Low Days, Days with Returns, MCA Withhold % | 99.8-100% |
 | Debt Service Coverage Ratio | 48% (rule not found yet) |
 
 Findings: daily balance rows are business days (weekdays minus US bank holidays), daily cash flow rows are every
-calendar day; "monthly" metrics are totals / statement months rounded to whole dollars, second value x 12.
+calendar day; "monthly" metrics are totals / months rounded to whole dollars, second value x 12, where
+months = calendar days of the whole period / 30, rounded.
 
 ## Safety
 
