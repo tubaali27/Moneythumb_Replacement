@@ -1,0 +1,133 @@
+"""Day/month tables, metrics and the comparison command, on made-up statements (no real data)."""
+
+import datetime as dt
+from collections import Counter
+from decimal import Decimal as Dec
+
+from mt import bizdays
+from mt.analysis import Stmt, Txn, build, statement_month
+from mt.compare_export import compare_record, field_kind, report
+from mt.screen import FLAG
+
+
+def stmt(label="xxxx1234", idx=0, start=dt.date(2026, 6, 1), end=dt.date(2026, 6, 30), opening="100.00", txns=()):
+    txns = list(txns)
+    closing = Dec(opening) + sum((t.amount for t in txns), Dec(0))
+    return Stmt(label, idx, start, end, Dec(opening), closing, txns)
+
+
+def rows(data, section):
+    return data[section]["data"]
+
+
+def test_business_days_skip_weekends_and_bank_holidays():
+    days = bizdays.business_days(dt.date(2026, 6, 1), dt.date(2026, 6, 30))
+    assert len(days) == 21 and dt.date(2026, 6, 19) not in days  # Juneteenth
+    assert dt.date(2026, 7, 3) not in bizdays.business_days(dt.date(2026, 7, 1), dt.date(2026, 7, 31))  # Jul 4 on a Saturday
+    assert dt.date(2026, 5, 25) in bizdays.holidays(2026)  # Memorial Day
+    assert dt.date(2026, 11, 26) in bizdays.holidays(2026)  # Thanksgiving
+    assert not bizdays.is_business_day(dt.date(2021, 12, 31))  # New Year 2022 on a Saturday, observed on Friday
+
+
+def test_balance_rows_are_business_days_cash_flow_rows_are_calendar_days():
+    """Export (counts): dailybalance has business days only; dailycashflow has every calendar day, and a weekend
+    transaction shows on its own day there (and in the next business day's balance)."""
+    s = stmt(txns=[Txn(dt.date(2026, 6, 6), Dec("50.00"), "SAT DEPOSIT", true=True),  # Saturday
+                   Txn(dt.date(2026, 6, 8), Dec("-20.00"), "MON DEBIT")])
+    data = build([s])
+    db = {r["date"]: r for r in rows(data, "dailybalance")}
+    dc = {r["date"]: r for r in rows(data, "dailycashflow")}
+    assert "2026-06-06" not in db and "2026-06-19" not in db and len(db) == 21
+    assert len(dc) == 30 and "2026-06-06" in dc
+    assert db["2026-06-05"]["xxxx1234_balance"] == "100.00"
+    assert db["2026-06-08"]["xxxx1234_balance"] == "130.00"
+    assert dc["2026-06-06"]["xxxx1234_cash_flow"] == "50.00"
+    assert dc["2026-06-08"]["xxxx1234_cash_flow"] == "-20.00"
+    assert dc["2026-06-01"]["xxxx1234_cash_flow"] == ".00"
+
+
+def test_true_balance_and_true_cash_flow_leave_out_non_true_credits():
+    s = stmt(txns=[Txn(dt.date(2026, 6, 2), Dec("40.00"), "TRANSFER IN", kind="xfer_in", true=False),
+                   Txn(dt.date(2026, 6, 3), Dec("10.00"), "SALES", true=True)])
+    data = build([s])
+    db = {r["date"]: r for r in rows(data, "dailybalance")}
+    dc = {r["date"]: r for r in rows(data, "dailycashflow")}
+    assert db["2026-06-03"]["xxxx1234_balance"] == "150.00"
+    assert db["2026-06-03"]["xxxx1234_true_balance"] == "110.00"
+    assert dc["2026-06-02"]["xxxx1234_true_cash_flow"] == ".00"
+
+
+def test_two_accounts_cells_blank_outside_a_statement():
+    a = stmt("xxxx1234", 0)
+    b = stmt("xxxx5678", 1, start=dt.date(2026, 6, 15))
+    db = {r["date"]: r for r in rows(build([a, b]), "dailybalance")}
+    assert db["2026-06-02"]["xxxx5678_balance"] == "" and db["2026-06-02"]["xxxx1234_balance"] == "100.00"
+    assert db["2026-06-16"]["xxxx5678_balance"] == "100.00"
+
+
+def test_monthly_tables():
+    s = stmt(start=dt.date(2026, 5, 12), end=dt.date(2026, 6, 11), opening="10.00",
+             txns=[Txn(dt.date(2026, 5, 20), Dec("-30.00"), "FEE"), Txn(dt.date(2026, 6, 2), Dec("25.00"), "SALES", true=True)])
+    data = build([s])
+    mc = {r["month"]: r for r in rows(data, "monthlycashflow")}
+    assert mc["May 2026"]["xxxx1234_cash_flow"] == "-30.00" and mc["June 2026"]["xxxx1234_cash_flow"] == "25.00"
+    neg = {r["month"]: r for r in rows(data, "monthlynegativedays")}
+    may = neg["May 2026"]
+    assert may["xxxx1234_total_count"] == "7"  # May 20, 21, 22, 26, 27, 28, 29 (25th is Memorial Day)
+    assert may["xxxx1234_weekdays_with_negative_balance"].startswith("05/20/2026, 05/21/2026")
+    assert may["combined_total_count"] == "7"
+    assert statement_month(s) == (2026, 5)  # 20 days in May, 11 in June
+
+
+def test_monthly_mca():
+    s = stmt(txns=[Txn(dt.date(2026, 6, 1), Dec("5000.00"), "FUNDING", kind="mca_in", lender="Fakelender One"),
+                   Txn(dt.date(2026, 6, 8), Dec("-245.50"), "ACH", kind="mca_out", lender="Fakelender One"),
+                   Txn(dt.date(2026, 6, 15), Dec("-245.50"), "ACH", kind="mca_out", lender="Fakelender One")])
+    (r,) = rows(build([s]), "monthlymca")
+    assert (r["deposit_total"], r["withdrawal_total"], r["withdrawal_count"]) == ("5000.00", "-491.00", "2")
+    assert r["latest_withdrawal_amount"] == "-245.50" and r["work_days"] == "21"
+    assert r["deposit_dates"] == "6-1-2026"
+
+
+def test_monthly_metrics_round_to_dollars_and_year_is_12_times():
+    sts = [stmt(start=dt.date(2026, m, 1), end=dt.date(2026, m, 28), txns=[
+        Txn(dt.date(2026, m, 3), Dec("100.40"), "SALES", true=True), Txn(dt.date(2026, m, 4), Dec("-50.00"), "FEE")])
+        for m in (4, 5, 6)]
+    met = {r[0]: r for r in build(sts)["metrics"]["metricdata"]}
+    assert len(met) == 27
+    assert met["Revenue"][1:] == ["100.00", "1200.00"]  # 301.20 / 3 = 100.40 -> 100
+    assert met["Expenses"][1:] == ["50.00", "600.00"]
+    assert met["Profit"][1] == "50.00"
+    assert met["Total Revenue"][1] == "151.20"  # net cash flow
+    assert met["MCA Withhold Percent"][2] == "0%"
+    assert met["Minimum Monthly True Revenue"][1] == "100.40"
+
+
+def test_compare_with_itself_agrees_everywhere():
+    s = stmt(txns=[Txn(dt.date(2026, 6, 2), Dec("40.00"), "SALES", true=True, id="1"),
+                   Txn(dt.date(2026, 6, 9), Dec("-200.00"), "RENT")])
+    data = build([s])
+    c = Counter()
+    compare_record(data, c)
+    bad = {k: v for k, v in c.items() if not k[2]}
+    assert not bad, bad
+
+
+def test_report_never_names_an_account():
+    """Bare 4-digit labels (some banks) are not caught by the amount/label screen: the report must not print
+    column names at all. Found on the export: a report listed account-named columns."""
+    labels = ["4321", "1xxx8765"]
+    sts = [stmt(lab, i, txns=[Txn(dt.date(2026, 6, 2), Dec("40.00"), "SALES", true=True, id=str(i))])
+           for i, lab in enumerate(labels)]
+    data = build(sts)
+    for r in data["dailybalance"]["data"]:
+        r["4321"] = "1.00"  # a bare account-named column, as seen in the export
+    data["metrics"]["metricdata"].append(["Owner 4321 extra", "1.00", None])
+    c = Counter()
+    compare_record(data, c)
+    out = "\n".join(report(c))
+    for lab in labels + ["8765"]:
+        assert lab not in out
+    assert "other column (named after an account)" in out
+    assert not FLAG.search(out)
+    assert field_kind("4321_true_cash_flow") == "true_cash_flow"
