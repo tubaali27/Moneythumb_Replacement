@@ -11,7 +11,7 @@ Totals and percentages only. No data, names or account numbers. Updated with eac
 | 3 | PDF reader with a balance check on every statement | done |
 | 4 | Measure and improve the reader on the dev applications | done (more possible later) |
 | 5 | Transaction categories | done (more possible later) |
-| 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | next |
+| 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | first version done; metrics being improved |
 | 7 | One command to run everything, RUNNING.md | to do |
 | - | Final run on the test set (Aug-Sep 2026), totals compared | at the end |
 
@@ -63,8 +63,32 @@ Findings:
   during 2026-06. The model follows the current rule.
 - The export has no full list of debits, so "other" debits can only be checked on large and recurring ones.
 
+## Step 6: tables, metrics, JSON
+
+Rules were checked against the export first (training month 2026-06), then measured once on July 2026
+(5,313 records). Input = each record's own statements and labelled transactions, so this measures the table and
+metric logic, not the reader. (The export has no full debit list: unlisted debits are rebuilt from MoneyThumb's
+daily cash flow.)
+
+| Field (July 2026) | Agreement |
+|---|---|
+| Daily balance / true balance | 98.9% / 94.6% |
+| Daily cash flow | 85.6% |
+| Monthly cash flow | 94.6% |
+| Negative-day date lists | 98.4% |
+| Monthly MCA totals, counts, deposit dates | 99.8-100% |
+| Statement totals (credits, true credits, MCA, NSF, returns) | 99-100% |
+| Revenue / True Revenue / Expenses (monthly averages) | 74-84% |
+| Total Days Parsed, Low Days, Days with Returns, MCA Withhold % | 99.8-100% |
+| Debt Service Coverage Ratio | 48% (rule not found yet) |
+
+Findings: daily balance rows are business days (weekdays minus US bank holidays), daily cash flow rows are every
+calendar day; "monthly" metrics are totals / statement months rounded to whole dollars, second value x 12.
+
 ## Safety
 
 - Real data stays in `MT_DATA` on the work laptop: never in the code, tests, docs, commits or any online service.
 - Tests use made-up data only. Tools print totals only, and every output is screened for amounts and account labels.
 - Models are saved as plain arrays (no pickle) under `MT_DATA`, never in the repository.
+- 2026-11-17: a report printed column names holding bare 4-digit account endings (not caught by the screen);
+  fixed so reports print fixed names only, with a test. Reported the same day.
