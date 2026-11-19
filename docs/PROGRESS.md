@@ -1,0 +1,114 @@
+# Progress
+
+Totals and percentages only. No data, names or account numbers. Updated with each step.
+
+## Steps (docs/PROMPTS.md)
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Repo setup: pinned libraries, tests, commit check, CI | done |
+| 2 | Index the MoneyThumb export | done |
+| 3 | PDF reader with a balance check on every statement | done |
+| 4 | Measure and improve the reader on the dev applications | done (more possible later) |
+| 5 | Transaction categories | done (more possible later) |
+| 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | first version done; metrics being improved |
+| 7 | One command to run everything, RUNNING.md | done |
+| - | Final run on the test set (Aug-Sep 2026), totals compared | at the end |
+
+## Step 2: export index
+
+- 87,995 records, May 2024 - July 2026 (July: 5,599). 0 records with errors flagged.
+- Test months (2026-08 and later) are never opened by any tool.
+
+## Steps 3-4: PDF reader
+
+Statements equal to MoneyThumb on all four totals (opening, closing, credits, debits).
+Dev = 141 applications (502 PDFs, 508 MoneyThumb statements); held-out = 1 in 5 folders, never looked at or tuned on.
+
+| Version | Dev exact | Held-out exact |
+|---|---|---|
+| First reader | 121 | 44 |
+| Layout fixes, combined PDFs (7707ba7, saved baseline) | 188 | 56 |
+| Period from dated balance lines (786463e) | 192 | 63 |
+| Account numbers masked with @ or in digit groups (fb50a2f) | 206 | 88 |
+
+- Every statement the reader passes equals MoneyThumb; failures are flagged, never passed.
+- Every reader change is compared statement by statement with the previous commit: 0 statements got worse.
+
+Known gaps:
+- About 159 statements fail the balance check (some transactions read wrong).
+- Scanned PDFs need OCR (not built yet).
+- 29 combined PDFs (several accounts in one PDF) parked: at most about 5 statements to gain.
+- About 113 MoneyThumb statements have no matching PDF in the dev folders.
+
+## Step 5: categories
+
+Trained on export months May 2024 - June 2026; measured on July 2026 (5,599 records, 0 applications seen in
+training). Tuning used a slice of the training months, never July.
+
+| Measure (July 2026) | First model (d886c20) | Now (a78aaf3) |
+|---|---|---|
+| True / non-true revenue, per credit | 97.8% | 97.9% |
+| Credit kind (transfer in, MCA, returned, other) | 98.8% | 99.0% |
+| Debit kind (transfer out, MCA, NSF, overdraft, other) | 98.3% | 98.2% |
+| MCA fundings found | 57.3% | 81.7% |
+| MCA payments found | 92.9% | 95.1% |
+| MCA lender name agrees | 47.0% | 83.3% |
+| True revenue per application-month within 1% | 85.7% | 88.1% |
+
+Findings:
+- Credits: every credit is in exactly one of true / non-true; section totals match MoneyThumb's statement
+  totals in 99%+ of statements.
+- MoneyThumb changed its rules: returned items stopped counting as true revenue in 2026-02, transfers in
+  during 2026-06. The model follows the current rule.
+- The export has no full list of debits, so "other" debits can only be checked on large and recurring ones.
+
+## Step 6: tables, metrics, JSON
+
+Rules were checked against the export first (training month 2026-06), then measured once on July 2026
+(5,313 records). Input = each record's own statements and labelled transactions, so this measures the table and
+metric logic, not the reader. (The export has no full debit list: unlisted debits are rebuilt from MoneyThumb's
+daily cash flow.)
+
+| Field (July 2026) | Agreement |
+|---|---|
+| Daily balance / true balance | 98.9% / 94.6% |
+| Daily cash flow | 85.6% |
+| Monthly cash flow | 94.6% |
+| Negative-day date lists | 98.4% |
+| Monthly MCA totals, counts, deposit dates | 99.8-100% |
+| Statement totals (credits, true credits, MCA, NSF, returns) | 99-100% |
+| Revenue / True Revenue / Non-True Revenue (monthly averages) | 97.2% / 97.6% / 98.4% |
+| Expenses / Profit (limited by rebuilt debits) | 88.5% / 88.2% |
+| Total Days Parsed, Low Days, Days with Returns, MCA Withhold % | 99.8-100% |
+| Debt Service Coverage Ratio | 48% (rule not found yet) |
+
+Findings: daily balance rows are business days (weekdays minus US bank holidays), daily cash flow rows are every
+calendar day; "monthly" metrics are totals / months rounded to whole dollars, second value x 12, where
+months = calendar days of the whole period / 30, rounded.
+
+## Step 7: one command, end to end
+
+`tools/run_pipeline.py <pdf folder> <output folder>` runs everything and writes one JSON per application (see
+RUNNING.md). Only statements that pass the balance check are used; the others are left out and flagged in
+`_metadata`. Code checks (tests): no network modules anywhere; only the screen prints.
+
+Dev applications (141 folders, 670 PDFs), PDFs -> JSON -> compared with MoneyThumb's statement totals:
+
+| | Count |
+|---|---|
+| Statements that passed the balance check | 318 (185 failed, 173 not read) |
+| Matched to a MoneyThumb statement (account + start date) | 258 |
+| ... equal on opening, closing, credits and debits | **258 of 258** |
+| Passed but not matched (mostly no account number found) | 60 |
+
+The dev applications are not in the export, so their 27 metrics cannot be compared; the metric logic is measured
+on July 2026 (Step 6).
+
+## Safety
+
+- Real data stays in `MT_DATA` on the work laptop: never in the code, tests, docs, commits or any online service.
+- Tests use made-up data only. Tools print totals only, and every output is screened for amounts and account labels.
+- Models are saved as plain arrays (no pickle) under `MT_DATA`, never in the repository.
+- 2026-11-17: a report printed column names holding bare 4-digit account endings (not caught by the screen);
+  fixed so reports print fixed names only, with a test. Reported the same day.

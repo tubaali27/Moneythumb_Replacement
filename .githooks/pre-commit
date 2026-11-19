@@ -1,0 +1,11 @@
+#!/bin/sh
+# Blocks data files and secrets. Enable once per clone:  git config core.hooksPath .githooks
+# Never skip it (no --no-verify). If it fires, fix the file, not the check.
+if [ -x ".venv/Scripts/python.exe" ]; then
+    PY=".venv/Scripts/python.exe"
+elif [ -x ".venv/bin/python" ]; then
+    PY=".venv/bin/python"
+else
+    PY="python"
+fi
+exec "$PY" -I tools/check_commit.py --staged

@@ -1,16 +1,32 @@
-# Data never goes into git (CLAUDE.md, data rules)
+# Data never goes into git (CLAUDE.md, data rules).
+# tools/check_commit.py blocks the same types even if this file is bypassed (git add -f).
 *.pdf
 *.csv
+*.tsv
 *.json
 *.jsonl
 *.gz
 *.zip
+*.7z
+*.tar
 *.xlsx
-*.tsv
+*.xls
+*.xlsm
+*.parquet
 *.npz
+*.npy
+*.pkl
+*.pickle
+*.db
+*.sqlite
+*.sqlite3
+
+# Data folders
 mt-data/
 moneythumb-data/
+data/
 work/
+raw/
 
 # Python
 .venv/
@@ -20,5 +36,13 @@ __pycache__/
 
 # Secrets
 .env
+.env.*
 *.key
 *.pem
+*.p12
+*.pfx
+
+# Editors / tools
+.claude/settings.local.json
+.vscode/
+.idea/
