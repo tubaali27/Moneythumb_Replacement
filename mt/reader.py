@@ -387,6 +387,8 @@ OPENING = ("beginning balance", "opening balance", "previous balance", "starting
 CLOSING = ("ending balance", "closing balance", "new balance", "ending ledger balance")
 IGNORE_HEAD = ("daily balance", "balance summary", "daily ending balance", "ending daily balance")
 HEADING_MAX_WORDS = 8
+HEADING_MAX_CHARS = 60  # 'Other Withdrawals, Debits and Service Charges' is 45
+HEADING_MAX_WORD_CHARS = 25
 _PAGE_FOOTER = re.compile(r"^page \d+( of \d+)?$", re.IGNORECASE)
 
 
@@ -419,6 +421,9 @@ def _heading_direction(line: Line) -> str | None:
     """A heading with no amounts and no date: sets the direction of the rows under it."""
     low = line.text.lower()
     if len(line.words) > HEADING_MAX_WORDS:  # a sentence of fine print, not a heading
+        return None
+    # fine print whose words run together has few 'words' but is long, or has one very long 'word'
+    if len(line.text) > HEADING_MAX_CHARS or max(len(w.text) for w in line.words) > HEADING_MAX_WORD_CHARS:
         return None
     if any(parse_amount(w.text) is not None for w in line.words) or "total" in low:
         return None
@@ -506,6 +511,19 @@ def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str 
     return best
 
 
+def _settle_section(rows: list[Transaction], total: Decimal, mode: str | None) -> None:
+    """A deposits (or withdrawals) section with some rows printed with the other sign: if the section's printed
+    total equals the sum of all its rows as deposits, and NOT the signed sum, those rows are deposits too. The
+    bank's own total decides; a real reversal (total = signed sum) keeps its direction."""
+    if mode not in ("credit", "debit") or not rows or all(t.direction == mode for t in rows):
+        return
+    signed = sum((t.amount if t.direction == mode else -t.amount for t in rows), Decimal(0))
+    plain = sum((t.amount for t in rows), Decimal(0))
+    if plain == total and signed != total:
+        for t in rows:
+            t.direction = mode
+
+
 def _direction_from_balance(st: Statement, txn_amounts: list, balance: Decimal | None) -> str | None:
     """One unsigned amount with a running balance: 'credit' if previous balance + amount = balance, 'debit' if
     previous balance - amount = balance. None when the row has no balance, or exactly one does not fit (a misread
@@ -573,6 +591,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
     held: Line | None = None  # a dated line with no amount: its amounts may be on the next line
+    section: list[Transaction] = []  # transactions since the last heading (checked against its total line)
     while qi < len(queue):
         ln = queue[qi]
         qi += 1
@@ -660,6 +679,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
         if heading and date is None:
             note(f"heading_{heading}")
             mode, last = heading, None
+            section = []
             returned_section = bool({re.sub(r"[^a-z]", "", w.text.lower()) for w in ln.words} & RETURNED_WORDS)
             if heading != "ignore":
                 cols = None if cols and all(k == "balance" for k, _ in cols) else cols
@@ -680,6 +700,8 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             continue
         if date is None and "total" in low and amounts:
             note("total")
+            _settle_section(section, abs(amounts[-1][1]), mode)
+            section = []
             if any(k in low for k in CREDIT_HEAD) and st.printed_total_credits is None:
                 st.printed_total_credits = abs(amounts[-1][1])
             elif any(k in low for k in DEBIT_HEAD) and st.printed_total_debits is None:
@@ -730,6 +752,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                                 balance if i == len(txn_amounts) - 1 else None, ln.page, table,
                                 returned_section)
                 st.transactions.append(t)
+                section.append(t)
                 note(f"txn_{direction}")
                 last = t
             last_line = ln

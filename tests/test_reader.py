@@ -666,3 +666,48 @@ def test_balance_that_fits_neither_way_does_not_decide_the_direction():
         [("06/03", 60), ("ATM", 145), ("-50.00", 400), ("1,100.00", 550)],
     ])
     assert "running_balance" in st.problems
+
+
+def test_run_together_fine_print_is_not_a_heading():
+    """Fine print whose words run together ('Incaseoferrors...electronicdebits') is not a section heading, even
+    with few 'words' and a direction word inside: it must not flip the rows of the section it sits in."""
+    st = _statement([
+        [("Deposits", 90), ("and", 110), ("Credits", 150)],
+        [("Date", 60), ("Description", 160), ("Amount", 400)],
+        [("06/02", 60), ("SALES", 160), ("60.00", 400)],
+        [("Incaseoferrorsorquestionsaboutyourelectronicdebitswriteus", 400)],
+        [("06/03", 60), ("SALES", 160), ("40.00", 400)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "credit"]
+    long_line = reader.Line(_words([("Deposit", 90), ("items", 120), ("returned", 160), ("unpaid", 200),
+                                    ("for", 220), ("insufficient", 290), ("collected", 350),
+                                    ("fundsandotherreasons", 450)], 100), 1, 100)
+    assert len(long_line.text) > 60 and reader._heading_direction(long_line) is None
+
+
+def test_section_total_decides_rows_printed_with_a_minus():
+    """A deposits section that prints a transfer in with a minus: the section's own printed total counts it as a
+    deposit, so it is one."""
+    st = _statement([
+        [("Deposits", 90), ("and", 110), ("Credits", 150)],
+        [("Date", 60), ("Description", 160), ("Amount", 400)],
+        [("06/02", 60), ("SALES", 160), ("80.00", 400)],
+        [("06/03", 60), ("TRANSFER", 160), ("FROM", 190), ("-20.00", 400)],
+        [("Total", 80), ("Deposits", 120), ("100.00", 400)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "credit"]
+
+
+def test_section_total_keeps_a_real_reversal_as_a_debit():
+    """If the printed total equals the signed sum, the minus row is a real reversal and stays a debit."""
+    st = _statement([
+        [("Deposits", 90), ("and", 110), ("Credits", 150)],
+        [("Date", 60), ("Description", 160), ("Amount", 400)],
+        [("06/02", 60), ("SALES", 160), ("120.00", 400)],
+        [("06/03", 60), ("CORRECTION", 160), ("-20.00", 400)],
+        [("Total", 80), ("Deposits", 120), ("100.00", 400)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "debit"]
