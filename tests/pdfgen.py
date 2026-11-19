@@ -61,6 +61,8 @@ class Spec:
     account_style: str = "masked"  # masked (XXXXXX1234) | at_masked (@XXXXXX@1234) | groups (123 456 7890)
     closing_printed: Decimal | None = None  # None = the correct closing
     bad_balance_row: int | None = None  # print a wrong running balance on this row
+    hidden_marks: bool = False  # columns layout: tiny white text drawn over the date of every row (invisible)
+    amount_on_second_line: bool = False  # columns layout: date + first description line, amounts on the next line
 
     @property
     def closing(self) -> Decimal:
@@ -256,12 +258,25 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
     for i, t in enumerate(s.txns):
         p.need(len(t.lines))
         bal += t.amount
+        if s.hidden_marks:  # invisible to a reader of the page, but in the PDF's text, right on the date
+            tx = c.beginText(47, p.y)
+            tx.setFont("Helvetica", 9)
+            tx.setHorizScale(6)  # same height as the row, squeezed to well under 1pt a letter
+            tx.setFillColorRGB(1, 1, 1)
+            tx.textOut("HIDDENROWMARKER")
+            c.drawText(tx)
+            c.setFillColorRGB(0, 0, 0)
         p.text(50, f"{t.date:%m/%d}")
         p.text(100, t.lines[0])
+        rest = t.lines[1:]
+        if s.amount_on_second_line and rest:  # date and first line, then the next line with the amounts
+            p.down()
+            p.text(100, rest[0])
+            rest = rest[1:]
         p.text(380 if t.amount > 0 else 460, money(t.amount), right=True)
         shown = bal + Decimal("10.00") if i == s.bad_balance_row else bal
         p.text(550, money(shown) if shown >= 0 else f"-{money(shown)}", right=True)
-        for extra in t.lines[1:]:
+        for extra in rest:
             p.down()
             p.text(100, extra)
         p.down()

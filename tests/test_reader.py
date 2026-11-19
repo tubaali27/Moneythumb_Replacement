@@ -561,3 +561,108 @@ def test_single_account_pdf_gives_one_statement(tmp_path):
     spec = pdfgen.make_spec("columns", n=10, seed=33)
     sts = reader.read_pdf_all(pdfgen.write_pdf(spec, tmp_path / "s.pdf"))
     assert len(sts) == 1 and sts[0].status == "passed"
+
+
+# ---------------------------------------------------------------- invisible text
+
+
+def test_tiny_white_text_over_the_date_is_ignored(tmp_path):
+    """Some PDFs carry tiny white text (invisible on the page) right on the date column; glued to the date it
+    hid the date, so the rows were skipped and the statement did not balance."""
+    spec = pdfgen.make_spec("columns", n=14, seed=71, hidden_marks=True)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == len(spec.txns)
+    assert st.credits == spec.credits and st.debits == spec.debits
+
+
+def test_only_tiny_white_chars_are_invisible():
+    white_tiny = {"object_type": "char", "non_stroking_color": (1.0,), "x0": 10.0, "x1": 10.5}
+    assert reader._invisible(white_tiny)
+    assert reader._invisible({**white_tiny, "non_stroking_color": (1, 1, 1)})
+    assert reader._invisible({**white_tiny, "non_stroking_color": (0, 0, 0, 0)})
+    # white text of normal width (a heading on a coloured bar) is visible: kept
+    assert not reader._invisible({**white_tiny, "x1": 16.0})
+    # tiny but dark text is kept (it is not hidden by colour); so is text with no colour information
+    assert not reader._invisible({**white_tiny, "non_stroking_color": (0.0,)})
+    assert not reader._invisible({**white_tiny, "non_stroking_color": None})
+    assert not reader._invisible({**white_tiny, "object_type": "rect"})
+
+
+# ---------------------------------------------------------------- amount on the second line of a row
+
+
+def test_amount_on_the_line_under_the_date_is_one_transaction(tmp_path):
+    """Some statements print the date and the start of the description on one line and the rest of the
+    description with the amount and the running balance on the next: that is one transaction."""
+    spec = pdfgen.make_spec("columns", n=16, seed=73, wrap_every=1, amount_on_second_line=True)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert as_rows(st.transactions) == Counter((t.date, t.amount, " ".join(t.lines)) for t in spec.txns)
+
+
+def test_amount_line_without_a_balance_is_not_joined_to_the_date_line():
+    """Only an amount line WITH a running balance is joined to the dated line above it, so the running-balance
+    check verifies every joined row; otherwise nothing is made up and the statement fails."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Deposits", 380), ("Withdrawals", 460), ("Balance", 550)],
+        [("06/02", 60), ("SALES", 160)],
+        [("REF", 145), ("100.00", 380)],
+    ])
+    assert st.status == "failed" and not st.transactions
+
+
+def test_column_names_with_a_unit_in_brackets():
+    """'Amount($)' and 'Balance($)' are the Amount and Balance columns: the running balance is read and checked,
+    and an amount on the line under the date is joined to it."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount($)", 400), ("Balance($)", 550)],
+        [("06/02", 60), ("CARD", 125), ("PURCHASE", 175)],
+        [("SHOP", 145), ("-25.00", 400), ("975.00", 550)],
+        [("06/03", 60), ("SALES", 160), ("125.00", 400), ("1,100.00", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.balance) for t in st.transactions] == [("debit", Decimal("975.00")),
+                                                                  ("credit", Decimal("1100.00"))]
+    assert st.transactions[0].description == "CARD PURCHASE SHOP"
+
+
+def test_items_paid_heading_is_a_debit_section():
+    """'Items Paid' lists debits (two per row here) that repeat the register: read as debits, they are found to
+    repeat it and left out. Read as credits (the old reading) they were added and the statement did not balance."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 400), ("Balance", 550)],
+        [("06/02", 60), ("SALES", 160), ("200.00", 400), ("1,200.00", 550)],
+        [("06/03", 60), ("ACH", 145), ("-50.00", 400), ("1,150.00", 550)],
+        [("06/04", 60), ("POS", 145), ("-50.00", 400), ("1,100.00", 550)],
+        [("Items", 85), ("Paid", 110)],
+        [("Date", 60), ("Item", 120), ("Amount", 200), ("Date", 300), ("Item", 360), ("Amount", 440)],
+        [("06/03", 60), ("ACH", 120), ("50.00", 200), ("06/04", 300), ("POS", 360), ("50.00", 440)],
+    ])
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == 3
+    assert reader._heading_direction(reader.Line(_words([("Interest", 90), ("Paid", 115)], 100), 1, 100)) is None
+
+
+def test_direction_from_the_running_balance_beats_the_last_heading():
+    """A single Amount column with a running balance: the balance shows whether a row added or took money, even
+    when the last heading was a debit section (here a list of items paid on the page before)."""
+    st = _statement([
+        [("Items", 85), ("Paid", 110)],
+        [("Date", 60), ("Description", 160), ("Amount", 400), ("Balance", 550)],
+        [("06/02", 60), ("TRANSFER", 160), ("150.00", 400), ("1,150.00", 550)],
+        [("06/03", 60), ("ATM", 145), ("50.00-", 400), ("1,100.00", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "debit"]
+
+
+def test_balance_that_fits_neither_way_does_not_decide_the_direction():
+    """If the balance fits neither previous + amount nor previous - amount (a misread row), the old rules decide
+    and the running-balance check flags the statement: nothing is forced to fit."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 400), ("Balance", 550)],
+        [("06/02", 60), ("TRANSFER", 160), ("150.00", 400), ("1,175.00", 550)],
+        [("06/03", 60), ("ATM", 145), ("-50.00", 400), ("1,100.00", 550)],
+    ])
+    assert "running_balance" in st.problems

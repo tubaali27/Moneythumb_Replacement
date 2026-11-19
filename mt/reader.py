@@ -305,6 +305,29 @@ def group_lines(words: list[Word], tol: float = 3.0) -> list[Line]:
     return lines
 
 
+INVISIBLE_WIDTH = 1.0  # points: no letter a person can read is this narrow
+
+
+def _is_white(color) -> bool:
+    if not isinstance(color, (tuple, list)) or not color:
+        return False
+    try:
+        vals = [float(v) for v in color]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) == 4:  # CMYK: no ink
+        return all(v == 0 for v in vals)
+    return all(v == 1 for v in vals)  # gray or RGB
+
+
+def _invisible(obj: dict) -> bool:
+    """A character that cannot be seen on the page: white AND narrower than 1pt. Some PDFs carry such text right
+    on top of the date column; glued to the date it hides it. Both conditions are needed: white text of
+    normal size (a heading on a coloured bar) is visible, and so is small dark text."""
+    return (obj.get("object_type") == "char" and _is_white(obj.get("non_stroking_color"))
+            and float(obj.get("x1", 0)) - float(obj.get("x0", 0)) < INVISIBLE_WIDTH)
+
+
 def pdf_lines(path: Path) -> tuple[list[Line], int]:
     import pdfplumber  # imported here so the parsing helpers work without it
 
@@ -312,7 +335,8 @@ def pdf_lines(path: Path) -> tuple[list[Line], int]:
     with pdfplumber.open(str(path)) as pdf:
         n_pages = len(pdf.pages)
         for i, page in enumerate(pdf.pages, start=1):
-            for w in page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False):
+            seen = page.filter(lambda obj: not _invisible(obj))
+            for w in seen.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False):
                 words.append(Word(w["text"], float(w["x0"]), float(w["x1"]), float(w["top"]), i))
     return group_lines(words), n_pages
 
@@ -367,7 +391,7 @@ _PAGE_FOOTER = re.compile(r"^page \d+( of \d+)?$", re.IGNORECASE)
 
 
 def _kind_of_header_word(text: str) -> str | None:
-    t = text.lower().strip(":/")
+    t = re.sub(r"\([^)]{0,5}\)$", "", text.lower()).strip(":/")  # 'Balance($)': a unit in brackets at the end
     if t == "balance" or t.endswith("balance"):
         return "balance"
     if t == "amount" or t.startswith("amount"):
@@ -407,6 +431,8 @@ def _heading_direction(line: Line) -> str | None:
     if any(k in low for k in CREDIT_HEAD):
         return "credit"
     if any(k in low for k in DEBIT_HEAD):
+        return "debit"
+    if "paid" in toks and toks & {"item", "items"}:  # 'Items Paid' (not 'paid' alone: 'Interest Paid' is a credit)
         return "debit"
     if toks & {"account", "accounts"}:  # 'Transfers to Other Accounts' / 'Transfers from Other Accounts'
         if "to" in toks and "from" not in toks:
@@ -480,6 +506,36 @@ def _nearest(cols: list[tuple[str, Word]], w: Word, limit: float = 45.0) -> str 
     return best
 
 
+def _direction_from_balance(st: Statement, txn_amounts: list, balance: Decimal | None) -> str | None:
+    """One unsigned amount with a running balance: 'credit' if previous balance + amount = balance, 'debit' if
+    previous balance - amount = balance. None when the row has no balance, or exactly one does not fit (a misread
+    row then keeps the old rules and the running-balance check flags it)."""
+    if balance is None or len(txn_amounts) != 1 or txn_amounts[0][0] != "amount":
+        return None
+    prev = next((t.balance for t in reversed(st.transactions) if t.balance is not None), st.opening)
+    if prev is None:
+        return None
+    v = abs(txn_amounts[0][1])
+    up, down = prev + v == balance, prev - v == balance
+    if up == down:
+        return None
+    return "credit" if up else "debit"
+
+
+def _amount_line_of(dated: Line, ln: Line, amounts: list, cols, mode) -> bool:
+    """Is ``ln`` (no date) the amount line of the dated line just above it? Only in a table with a Balance column,
+    and only when ``ln`` has an amount AND the running balance, so the running-balance check verifies the row."""
+    if not cols or mode == "ignore" or not amounts or not any(k == "balance" for k, _ in cols):
+        return False
+    if ln.page != dated.page or not 0 < ln.top - dated.top < 2.2 * ROW_HINT or ln.words[0].x0 <= dated.words[0].x1:
+        return False
+    low = ln.text.lower()
+    if "total" in low or any(k in low for k in OPENING + CLOSING):
+        return False
+    kinds = [_nearest(cols, w) for w, _ in amounts]
+    return kinds.count("balance") == 1 and kinds[-1] == "balance" and any(k not in (None, "balance") for k in kinds)
+
+
 def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                period: tuple[dt.date | None, dt.date | None] | None = None,
                account: str | None = None) -> Statement:
@@ -516,9 +572,11 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     queue = list(lines)
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
+    held: Line | None = None  # a dated line with no amount: its amounts may be on the next line
     while qi < len(queue):
         ln = queue[qi]
         qi += 1
+        waiting, held = held, None
         header = _header_columns(ln)
         if header:
             note("header")
@@ -556,6 +614,13 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                 date, used = d2, pre + used2
                 prefix = [w.text for w in ln.words[:pre] if any(ch.isdigit() for ch in w.text)]
         amounts = [(w, parse_amount(w.text)) for w in ln.words[used:] if parse_amount(w.text) is not None]
+
+        # 'date + description' on one line, 'more description + amount + balance' on the next: one transaction.
+        if waiting is not None and date is None and _amount_line_of(waiting, ln, amounts, cols, mode):
+            ln = Line(waiting.words + ln.words, ln.page, ln.top)
+            low = ln.text.lower()
+            date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
+            amounts = [(w, parse_amount(w.text)) for w in ln.words[used:] if parse_amount(w.text) is not None]
 
         # A wrapped description: no date, no amount, right under a transaction, starting at its description.
         # Checked before headings, so a wrapped line such as "MOBILE DEPOSIT" is not taken for a heading.
@@ -643,6 +708,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             desc_words = prefix + [w.text for w in ln.words[used:]
                                    if w.x1 <= first_amount_x and parse_amount(w.text) is None]
             desc_x = ln.words[used].x0 if used < len(ln.words) else None
+            by_balance = _direction_from_balance(st, txn_amounts, balance)
             for i, (kind, v, w) in enumerate(txn_amounts):
                 idx = ln.words.index(w)
                 after = ln.words[idx + 1].text.upper() if idx + 1 < len(ln.words) else ""
@@ -654,6 +720,8 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                     direction = "debit"
                 elif after == "CR":
                     direction = "credit"
+                elif by_balance:
+                    direction = by_balance
                 elif mode in ("credit", "debit"):
                     direction = mode
                 else:
@@ -672,6 +740,8 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             note("skipped_amount_no_date")
         else:
             note("other")
+            if date is not None and mode != "ignore":
+                held = ln
         last = None
 
     _drop_repeated_tables(st)
