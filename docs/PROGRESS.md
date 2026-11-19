@@ -31,12 +31,14 @@ Dev = 141 applications (502 PDFs, 508 MoneyThumb statements); held-out = 1 in 5 
 | Layout fixes, combined PDFs (7707ba7, saved baseline) | 188 | 56 |
 | Period from dated balance lines (786463e) | 192 | 63 |
 | Account numbers masked with @ or in digit groups (fb50a2f) | 206 | 88 |
+| Invisible text (tiny white letters over the date column) ignored | 239 | 100 |
 
 - Every statement the reader passes equals MoneyThumb; failures are flagged, never passed.
 - Every reader change is compared statement by statement with the previous commit: 0 statements got worse.
 
 Known gaps:
-- About 159 statements fail the balance check (some transactions read wrong).
+- About 83 statements fail the balance check (some transactions read wrong; was 159 before the invisible-text
+  fix).
 - Scanned PDFs need OCR (not built yet).
 - 29 combined PDFs (several accounts in one PDF) parked: at most about 5 statements to gain.
 - About 113 MoneyThumb statements have no matching PDF in the dev folders.
@@ -97,10 +99,13 @@ Dev applications (141 folders, 670 PDFs), PDFs -> JSON -> compared with MoneyThu
 
 | | Count |
 |---|---|
-| Statements that passed the balance check | 318 (185 failed, 173 not read) |
-| Matched to a MoneyThumb statement (account + start date) | 258 |
-| ... equal on opening, closing, credits and debits | **258 of 258** |
-| Passed but not matched (mostly no account number found) | 60 |
+| | First run | After the invisible-text fix |
+|---|---|---|
+| Statements that passed the balance check | 318 (185 failed, 173 not read) | 394 (109 failed, 173 not read) |
+| Applications with no statement that passed | 57 | 40 |
+| Matched to a MoneyThumb statement (account + start date) | 258 | 273 |
+| ... equal on opening, closing, credits and debits | **258 of 258** | **273 of 273** |
+| Passed but not matched (mostly no account number found) | 60 | 121 |
 
 The dev applications are not in the export, so their 27 metrics cannot be compared; the metric logic is measured
 on July 2026 (Step 6).

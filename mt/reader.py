@@ -305,6 +305,29 @@ def group_lines(words: list[Word], tol: float = 3.0) -> list[Line]:
     return lines
 
 
+INVISIBLE_WIDTH = 1.0  # points: no letter a person can read is this narrow
+
+
+def _is_white(color) -> bool:
+    if not isinstance(color, (tuple, list)) or not color:
+        return False
+    try:
+        vals = [float(v) for v in color]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) == 4:  # CMYK: no ink
+        return all(v == 0 for v in vals)
+    return all(v == 1 for v in vals)  # gray or RGB
+
+
+def _invisible(obj: dict) -> bool:
+    """A character that cannot be seen on the page: white AND narrower than 1pt. Some PDFs carry such text right
+    on top of the date column; glued to the date it hides it. Both conditions are needed: white text of
+    normal size (a heading on a coloured bar) is visible, and so is small dark text."""
+    return (obj.get("object_type") == "char" and _is_white(obj.get("non_stroking_color"))
+            and float(obj.get("x1", 0)) - float(obj.get("x0", 0)) < INVISIBLE_WIDTH)
+
+
 def pdf_lines(path: Path) -> tuple[list[Line], int]:
     import pdfplumber  # imported here so the parsing helpers work without it
 
@@ -312,7 +335,8 @@ def pdf_lines(path: Path) -> tuple[list[Line], int]:
     with pdfplumber.open(str(path)) as pdf:
         n_pages = len(pdf.pages)
         for i, page in enumerate(pdf.pages, start=1):
-            for w in page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False):
+            seen = page.filter(lambda obj: not _invisible(obj))
+            for w in seen.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False):
                 words.append(Word(w["text"], float(w["x0"]), float(w["x1"]), float(w["top"]), i))
     return group_lines(words), n_pages
 

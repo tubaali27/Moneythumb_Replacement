@@ -561,3 +561,29 @@ def test_single_account_pdf_gives_one_statement(tmp_path):
     spec = pdfgen.make_spec("columns", n=10, seed=33)
     sts = reader.read_pdf_all(pdfgen.write_pdf(spec, tmp_path / "s.pdf"))
     assert len(sts) == 1 and sts[0].status == "passed"
+
+
+# ---------------------------------------------------------------- invisible text
+
+
+def test_tiny_white_text_over_the_date_is_ignored(tmp_path):
+    """Some PDFs carry tiny white text (invisible on the page) right on the date column; glued to the date it
+    hid the date, so the rows were skipped and the statement did not balance."""
+    spec = pdfgen.make_spec("columns", n=14, seed=71, hidden_marks=True)
+    st = read(spec, tmp_path)
+    assert st.status == "passed", st.problems
+    assert len(st.transactions) == len(spec.txns)
+    assert st.credits == spec.credits and st.debits == spec.debits
+
+
+def test_only_tiny_white_chars_are_invisible():
+    white_tiny = {"object_type": "char", "non_stroking_color": (1.0,), "x0": 10.0, "x1": 10.5}
+    assert reader._invisible(white_tiny)
+    assert reader._invisible({**white_tiny, "non_stroking_color": (1, 1, 1)})
+    assert reader._invisible({**white_tiny, "non_stroking_color": (0, 0, 0, 0)})
+    # white text of normal width (a heading on a coloured bar) is visible: kept
+    assert not reader._invisible({**white_tiny, "x1": 16.0})
+    # tiny but dark text is kept (it is not hidden by colour); so is text with no colour information
+    assert not reader._invisible({**white_tiny, "non_stroking_color": (0.0,)})
+    assert not reader._invisible({**white_tiny, "non_stroking_color": None})
+    assert not reader._invisible({**white_tiny, "object_type": "rect"})
