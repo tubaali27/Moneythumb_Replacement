@@ -62,6 +62,7 @@ class Spec:
     closing_printed: Decimal | None = None  # None = the correct closing
     bad_balance_row: int | None = None  # print a wrong running balance on this row
     hidden_marks: bool = False  # columns layout: tiny white text drawn over the date of every row (invisible)
+    amount_on_second_line: bool = False  # columns layout: date + first description line, amounts on the next line
 
     @property
     def closing(self) -> Decimal:
@@ -267,10 +268,15 @@ def _columns(s: Spec, c: canvas.Canvas) -> None:
             c.setFillColorRGB(0, 0, 0)
         p.text(50, f"{t.date:%m/%d}")
         p.text(100, t.lines[0])
+        rest = t.lines[1:]
+        if s.amount_on_second_line and rest:  # date and first line, then the next line with the amounts
+            p.down()
+            p.text(100, rest[0])
+            rest = rest[1:]
         p.text(380 if t.amount > 0 else 460, money(t.amount), right=True)
         shown = bal + Decimal("10.00") if i == s.bad_balance_row else bal
         p.text(550, money(shown) if shown >= 0 else f"-{money(shown)}", right=True)
-        for extra in t.lines[1:]:
+        for extra in rest:
             p.down()
             p.text(100, extra)
         p.down()
