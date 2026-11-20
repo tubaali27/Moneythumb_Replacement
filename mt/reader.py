@@ -398,6 +398,10 @@ def _kind_of_header_word(text: str) -> str | None:
         return "balance"
     if t == "amount" or t.startswith("amount"):
         return "amount"
+    if t in ("inflow", "inflows"):  # activity printouts: 'Inflow' / 'Outflow' columns
+        return "credit"
+    if t in ("outflow", "outflows"):
+        return "debit"
     if any(k in t for k in CREDIT_HEAD):
         return "credit"
     if any(k in t for k in DEBIT_HEAD):
@@ -897,14 +901,57 @@ def split_accounts(lines: list[Line], look: int = 15) -> list[tuple[str | None, 
     return [(acct, lines[a:b]) for (_, acct), a, b in zip(starts, bounds, bounds[1:])]
 
 
+def _month_statement(st: Statement, rows: list[Transaction], opening: Decimal | None) -> Statement:
+    m = Statement(pages=st.pages, period_start=rows[0].date, period_end=rows[-1].date, account=st.account,
+                  opening=opening, closing=rows[-1].balance, transactions=rows)
+    m.warnings.append("split_from_history")
+    _check(m)
+    return m
+
+
+def split_history(st: Statement) -> list[Statement]:
+    """A transaction history (an online activity printout) prints no statement period and no opening or
+    closing balance, only rows with a running or daily balance, often over several months and accounts.
+    MoneyThumb cuts such a history into calendar months, each running from its first to its last row date;
+    this does the same. A month's closing is the balance printed on its last row and its opening the balance
+    printed on the last row before it: both copied from the page, never worked out. The first month has no
+    balance printed before it and is left out. Every month gets the usual balance checks.
+    Only for rows oldest first (newest first, a day's last row is not its closing balance); a table whose
+    dates start before the previous table's last date is another account. Anything else: unchanged."""
+    if (st.period_end is not None or st.opening is not None or st.closing is not None
+            or not any(t.balance is not None for t in st.transactions)):
+        return [st]
+    runs: list[list[Transaction]] = []
+    for t in st.transactions:
+        if runs and t.table == runs[-1][-1].table:
+            if t.date < runs[-1][-1].date:
+                return [st]  # not oldest first
+            runs[-1].append(t)
+        elif runs and t.date >= runs[-1][-1].date:
+            runs[-1].append(t)  # the same history goes on under a repeated header
+        else:
+            runs.append([t])
+    out: list[Statement] = []
+    for run in runs:
+        months: dict[tuple[int, int], list[Transaction]] = {}
+        for t in run:
+            months.setdefault((t.date.year, t.date.month), []).append(t)
+        keys = sorted(months)
+        for prev, key in zip(keys, keys[1:]):
+            out.append(_month_statement(st, months[key], months[prev][-1].balance))
+    return out or [st]
+
+
 def read_pdf_all(path: Path | str) -> list[Statement]:
-    """Every statement in a PDF: one, or one per account of a combined statement."""
+    """Every statement in a PDF: one, one per account of a combined statement, or one per month of a
+    transaction history."""
     lines, n_pages = pdf_lines(Path(path))
     blocks = split_accounts(lines)
     if len(blocks) == 1:
-        return [read_lines(lines, n_pages)]
+        return split_history(read_lines(lines, n_pages))
     period = document_period([ln.text for ln in lines])
-    return [read_lines(block, n_pages, period=period, account=acct) for acct, block in blocks]
+    return [m for acct, block in blocks
+            for m in split_history(read_lines(block, n_pages, period=period, account=acct))]
 
 
 def read_pdf(path: Path | str) -> Statement:
