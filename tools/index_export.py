@@ -27,12 +27,14 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Index the MoneyThumb export (totals only).")
     p.add_argument("--zip", type=Path, default=data / "raw" / "statementdata_upto_2026-07.zip")
     p.add_argument("--out", type=Path, default=data / "work" / "index")
+    p.add_argument("--final-test-run", action="store_true",
+                   help="also read the test months: only for the final run on the test laptop")
     args = p.parse_args(argv)
     if not args.zip.is_file():
         say("Export zip not found at the given path.")
         return 2
     try:
-        run(args.zip, args.out, REPO, say)
+        run(args.zip, args.out, REPO, say, final_run=args.final_test_run)
     except Exception as exc:  # never print a message or traceback: they can hold data
         say(f"Failed: {type(exc).__name__}")
         return 1

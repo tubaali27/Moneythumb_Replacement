@@ -174,3 +174,32 @@ def test_screen(line, shown):
 
 def test_shape():
     assert shape("ACH CREDIT 12") == "W W 99"
+
+
+def test_final_test_run_reads_the_test_months(tmp_path):
+    """Only the final run on the test laptop reads Aug 2026 and later, and only when asked."""
+    fake = fx.build_fake_export(tmp_path / "a.zip", months=("2026-07",), part_month=("2026-08", "2026-08-10"),
+                                with_odd_records=False)
+    t = ei.build_index(fake.path, tmp_path / "out", REPO, final_run=True)
+    assert t.members_read == 2 and t.members_skipped_test_months == 0
+    assert {m[:7] for m in t.by_month} == {"2026-07", "2026-08"}
+
+
+def test_compare_totals_reads_test_months_only_in_the_final_run(tmp_path):
+    from mt import compare_totals as ct
+    fake = fx.build_fake_export(tmp_path / "a.zip", months=("2026-07",), part_month=("2026-08", "2026-08-10"),
+                                with_odd_records=False)
+    ei.build_index(fake.path, tmp_path / "out", REPO, final_run=True)
+    idx = tmp_path / "out" / "export_index.tsv"
+    with open(idx, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    later = {r["application_id"] for r in rows if r["export_month"] >= "2026-08"}
+    before = {r["application_id"] for r in rows if r["export_month"] < "2026-08"}
+    apps = later - before
+    assert apps
+    assert ct.locate(idx, apps) == {}
+    where = ct.locate(idx, apps, final_run=True)
+    assert set(where) == apps
+    assert ct.load_records(fake.path, where) == {}
+    recs = ct.load_records(fake.path, where, final_run=True)
+    assert set(recs) == apps and all(isinstance(v, dict) for v in recs.values())

@@ -74,6 +74,44 @@ If MoneyThumb's results for the same applications are on the laptop (the export 
 
 It prints counts only: statements matched, how many have equal totals, and how many of the 27 metrics are equal.
 
+## The final run on the test set (Farwa's laptop, once)
+
+Everything below runs on Farwa's laptop only. The test months (Aug-Sep 2026) are read only here, and only by
+the two commands that carry `--final-test-run`. Without that switch they are never opened.
+
+1. Set up as above (clone, `pip install --require-hashes`, tests pass), and copy the two model files from Tuba's
+   laptop on a USB stick into `C:\mt-data\work\models`.
+2. Make the JSON files from the test PDFs:
+
+```
+.venv\Scripts\python.exe -I tools\run_pipeline.py C:\mt-data\raw\test C:\mt-data\work\pipeline_test
+```
+
+3. If MoneyThumb's results for the test applications are in an export zip, index it first (counts only):
+
+```
+.venv\Scripts\python.exe -I tools\index_export.py --final-test-run --zip <export zip> --out C:\mt-data\work\index_test
+```
+
+4. Compare (counts only). With the export zip:
+
+```
+.venv\Scripts\python.exe -I tools\compare_totals.py C:\mt-data\work\pipeline_test --final-test-run --zip <export zip> --index C:\mt-data\work\index_test\export_index.tsv
+```
+
+   Or, if MoneyThumb's results are per-application CSVs (`<folder>\<folder>_accountslist.csv`):
+
+```
+.venv\Scripts\python.exe -I tools\compare_totals.py C:\mt-data\work\pipeline_test --final-test-run --mt-csv <CSV folder>
+```
+
+5. Share only what the screen shows in steps 2 and 4 (counts). The JSON files stay on the laptop.
+
+How statements are paired: same account (last 4 digits) and start date within 3 days. A statement with no account
+number (online activity printouts print none) is paired by its period when it is the only one, and MoneyThumb has
+only one statement with that period. Months cut from an activity printout start at the first and end at the last
+transaction date of the calendar month; the first month of a printout is left out (no balance printed before it).
+
 ## Data rules
 
 - The JSON files contain real merchants' data. Keep them on this laptop. Do not open them in tools that upload

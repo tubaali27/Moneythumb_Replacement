@@ -13,7 +13,7 @@ Totals and percentages only. No data, names or account numbers. Updated with eac
 | 5 | Transaction categories | done (more possible later) |
 | 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | first version done; metrics being improved |
 | 7 | One command to run everything, RUNNING.md | done |
-| - | Final run on the test set (Aug-Sep 2026), totals compared | at the end |
+| - | Final run on the test set (Aug-Sep 2026), totals compared | ready: steps in RUNNING.md; not run yet |
 
 ## Step 2: export index
 
@@ -115,7 +115,14 @@ Dev applications (141 folders, 670 PDFs), PDFs -> JSON -> compared with MoneyThu
 | Passed but not matched (mostly no account number found) | 60 | 121 | 140 | 222 |
 
 The months split from activity printouts have no account number, so this comparison (account + start date)
-cannot match them; the reader measurement above matches them by period.
+could not match them. Now a statement with no account number is matched by its period when it is the only one
+and MoneyThumb has only one statement with that period. Same dev run, compared again: **397 matched, 395 equal on
+all four** (the 2 that differ are the 2 printout months noted under Steps 3-4); ours with no MoneyThumb
+statement 101.
+
+Ready for the final run (RUNNING.md): a fresh clone installs with hashes and passes all tests; `pip-audit` finds no
+known vulnerabilities; the index and comparison read the test months only with `--final-test-run`; the comparison
+also works with MoneyThumb's per-folder CSVs alone.
 
 "Not read" is mostly not a bank statement (application forms and the like: 142); 11 are scanned PDFs.
 Dev PDFs run to October 2026 (the dev applications are from October 2026, see STARTER.md); the test-months
