@@ -711,3 +711,77 @@ def test_section_total_keeps_a_real_reversal_as_a_debit():
     ])
     assert st.status == "passed", st.problems
     assert [t.direction for t in st.transactions] == ["credit", "debit"]
+
+
+# ---------------------------------------------------------------- activity printouts (no period, no opening)
+
+
+def _history_spec(seed: int, start=dt.date(2026, 5, 1), end=dt.date(2026, 7, 31), n: int = 45):
+    return pdfgen.make_spec("columns", n=n, seed=seed, start=start, end=end)
+
+
+def _expected_months(spec):
+    """Per calendar month after the first: (first row date, last row date, opening, closing, credits, debits)."""
+    months: dict = {}
+    bal = spec.opening
+    closing_of: dict = {}
+    for t in spec.txns:
+        bal += t.amount
+        months.setdefault((t.date.year, t.date.month), []).append(t)
+        closing_of[(t.date.year, t.date.month)] = bal
+    keys = sorted(months)
+    out = []
+    for prev, k in zip(keys, keys[1:]):
+        rows = months[k]
+        out.append((rows[0].date, rows[-1].date, closing_of[prev], closing_of[k],
+                    sum((t.amount for t in rows if t.amount > 0), Decimal(0)),
+                    -sum((t.amount for t in rows if t.amount < 0), Decimal(0))))
+    return out
+
+
+def _got_months(sts):
+    return [(st.period_start, st.period_end, st.opening, st.closing, st.credits, st.debits) for st in sts]
+
+
+def test_inflow_and_outflow_columns_are_credits_and_debits(tmp_path):
+    spec = _history_spec(41)
+    sts = reader.read_pdf_all(pdfgen.write_activity_pdf([spec], tmp_path / "a.pdf"))
+    rows = [(t.date, t.amount, t.direction) for st in sts for t in st.transactions]
+    assert rows, "rows under an Inflow / Outflow header were skipped"
+    want = {(t.date, abs(t.amount), "credit" if t.amount > 0 else "debit") for t in spec.txns}
+    assert set(rows) <= want
+
+
+def test_activity_printout_is_split_into_calendar_months(tmp_path):
+    spec = _history_spec(42)
+    sts = reader.read_pdf_all(pdfgen.write_activity_pdf([spec], tmp_path / "a.pdf"))
+    assert [st.status for st in sts] == ["passed", "passed"], [st.problems for st in sts]
+    assert _got_months(sts) == _expected_months(spec)  # the first month (no balance before it) is left out
+    assert all("split_from_history" in st.warnings for st in sts)
+
+
+def test_activity_printout_with_two_accounts(tmp_path):
+    a, b = _history_spec(43), _history_spec(44)
+    sts = reader.read_pdf_all(pdfgen.write_activity_pdf([a, b], tmp_path / "a.pdf"))
+    assert [st.status for st in sts] == ["passed"] * 4, [st.problems for st in sts]
+    assert _got_months(sts) == _expected_months(a) + _expected_months(b)
+
+
+def test_activity_printout_newest_first_is_not_split(tmp_path):
+    """The last row of a day is not the day's last transaction when rows run newest first: no split."""
+    spec = _history_spec(45)
+    sts = reader.read_pdf_all(pdfgen.write_activity_pdf([spec], tmp_path / "a.pdf", newest_first=True))
+    assert len(sts) == 1 and sts[0].status == "failed" and "no_period" in sts[0].problems
+
+
+def test_activity_printout_of_one_month_gives_no_statement(tmp_path):
+    spec = _history_spec(46, start=dt.date(2026, 6, 1), end=dt.date(2026, 6, 30), n=15)
+    sts = reader.read_pdf_all(pdfgen.write_activity_pdf([spec], tmp_path / "a.pdf"))
+    assert len(sts) == 1 and sts[0].status == "failed" and "no_opening_balance" in sts[0].problems
+
+
+def test_statement_with_a_period_is_never_split_by_month(tmp_path):
+    spec = pdfgen.make_spec("columns", n=20, seed=47, start=dt.date(2026, 6, 15), end=dt.date(2026, 7, 14))
+    sts = reader.read_pdf_all(pdfgen.write_pdf(spec, tmp_path / "s.pdf"))
+    assert len(sts) == 1 and sts[0].status == "passed"
+    assert (sts[0].period_start, sts[0].period_end) == (spec.start, spec.end)

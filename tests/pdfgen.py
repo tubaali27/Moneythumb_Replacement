@@ -476,3 +476,61 @@ def write_combined_pdf(specs: list[Spec], path: Path, mention_other_account: boo
         p.down()
     p.finish()
     return path
+
+
+def write_activity_pdf(specs: list[Spec], path: Path, newest_first: bool = False) -> Path:
+    """An online account activity printout: no statement period and no opening or closing balance. One section
+    per account: 'Account Summary', current and available balance, then Date | Description | Inflow | Outflow |
+    Ending Daily Balance, rows oldest first (or newest first), the balance only on the last row of each day
+    ('---' on the others). Each spec's rows may span several months."""
+    c = canvas.Canvas(str(path), pagesize=letter)
+    c.setTitle("made-up activity printout")
+
+    def header():
+        p.text(50, "Date", bold=True)
+        p.text(110, "Description", bold=True)
+        p.text(340, "Inflow", right=True, bold=True)
+        p.text(430, "Outflow", right=True, bold=True)
+        p.text(560, "Ending Daily Balance", right=True, bold=True)
+        p.down()
+
+    p = _Pages(c, None)
+    last_day = max(t.date for s in specs for t in s.txns)
+    p.text(50, f"Printed on {long_date(last_day + dt.timedelta(days=3))}")
+    p.down(2)
+    for s in specs:
+        p.need(9)
+        p.header = None
+        p.text(50, "Account Summary", bold=True)
+        p.down()
+        p.text(50, "Current balance")
+        p.text(300, f"${money(s.closing)}", right=True)
+        p.down()
+        p.text(50, "Available balance")
+        p.text(300, f"${money(s.closing)}", right=True)
+        p.down()
+        p.text(50, "Account type Checking")
+        p.down()
+        p.text(50, "Account Details", bold=True)
+        p.down()
+        p.text(50, "Posted")
+        p.down()
+        p.header = header
+        header()
+        bal, rows = s.opening, []
+        for i, t in enumerate(s.txns):
+            bal += t.amount
+            end_of_day = i + 1 == len(s.txns) or s.txns[i + 1].date != t.date
+            rows.append((t, bal if end_of_day else None))
+        if newest_first:
+            rows.reverse()
+        for t, b in rows:
+            p.need()
+            p.text(50, f"{t.date:%m/%d/%Y}")
+            p.text(110, t.lines[0])
+            p.text(340 if t.amount > 0 else 430, f"${money(t.amount)}", right=True)
+            p.text(560, "---" if b is None else f"${money(b)}", right=True)
+            p.down()
+        p.down()
+    p.finish()
+    return path

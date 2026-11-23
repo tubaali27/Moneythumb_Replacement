@@ -33,13 +33,20 @@ Dev = 141 applications (502 PDFs, 508 MoneyThumb statements); held-out = 1 in 5 
 | Account numbers masked with @ or in digit groups (fb50a2f) | 206 | 88 |
 | Invisible text (tiny white letters over the date column) ignored | 239 | 100 |
 | Run-together fine print is not a heading; section totals decide minus-printed deposits | 248 | 100 |
+| Activity printouts: Inflow / Outflow columns; history split into calendar months | 288 | 111 |
 
-- Every statement the reader passes equals MoneyThumb; failures are flagged, never passed.
+- Every statement the reader passes equals MoneyThumb, except 2 months split from activity printouts (dev). Those
+  are matched to MoneyThumb by period only (the printouts print no account number): one MoneyThumb statement is
+  of another account, the other uses a slightly different window. Failures are flagged, never passed.
 - Every reader change is compared statement by statement with the previous commit: 0 statements got worse.
 
 Known gaps:
-- About 61 statements fail the balance check (some transactions read wrong; was 159 before the invisible-text
-  fix). The largest group left (21) has balance changes that no row we read explains.
+- About 72 statements fail the balance check (59 dev, 13 held-out; was 159 before the invisible-text fix; 11 are
+  months split from activity printouts). The largest group (21) has balance changes that no row we read explains.
+- Activity printouts (online transaction history, no period or opening balance): MoneyThumb cuts them into
+  calendar months, each from its first to its last row date (69 of 74 matched months). We do the same; a month's
+  opening and closing are balances printed on the page. The first month has no balance printed before it and is
+  left out; 22 dev months have no balance printed on their last day and fail.
 - Scanned PDFs need OCR (not built yet).
 - 29 combined PDFs (several accounts in one PDF) parked: at most about 5 statements to gain.
 - About 113 MoneyThumb statements have no matching PDF in the dev folders.
@@ -98,18 +105,21 @@ RUNNING.md). Only statements that pass the balance check are used; the others ar
 
 Dev applications (141 folders, 670 PDFs), PDFs -> JSON -> compared with MoneyThumb's statement totals:
 
-| | Count |
-|---|---|
-| | First run | Invisible-text fix | Fine print, section totals |
-|---|---|---|---|
-| Statements that passed the balance check | 318 | 394 | 416 |
-| ... failed / not read | 185 / 173 | 109 / 173 | 87 / 173 |
-| Applications with no statement that passed | 57 | 40 | 39 |
-| Matched to a MoneyThumb statement (account + start date) | 258 | 273 | 276 |
-| ... equal on opening, closing, credits and debits | **258 of 258** | **273 of 273** | **276 of 276** |
-| Passed but not matched (mostly no account number found) | 60 | 121 | 140 |
+| | First run | Invisible-text fix | Fine print, section totals | Activity printouts |
+|---|---|---|---|---|
+| Statements that passed the balance check | 318 | 394 | 416 | 498 |
+| ... failed / not read | 185 / 173 | 109 / 173 | 87 / 173 | 107 / 168 |
+| Applications with no statement that passed | 57 | 40 | 39 | 20 |
+| Matched to a MoneyThumb statement (account + start date) | 258 | 273 | 276 | 276 |
+| ... equal on opening, closing, credits and debits | **258 of 258** | **273 of 273** | **276 of 276** | **276 of 276** |
+| Passed but not matched (mostly no account number found) | 60 | 121 | 140 | 222 |
+
+The months split from activity printouts have no account number, so this comparison (account + start date)
+cannot match them; the reader measurement above matches them by period.
 
 "Not read" is mostly not a bank statement (application forms and the like: 142); 11 are scanned PDFs.
+Dev PDFs run to October 2026 (the dev applications are from October 2026, see STARTER.md); the test-months
+rule covers the export months and the 297 test applications.
 
 The dev applications are not in the export, so their 27 metrics cannot be compared; the metric logic is measured
 on July 2026 (Step 6).
