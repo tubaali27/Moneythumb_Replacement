@@ -74,47 +74,53 @@ If MoneyThumb's results for the same applications are on the laptop (the export 
 
 It prints counts only: statements matched, how many have equal totals, and how many of the 27 metrics are equal.
 
-## The final run on the test set (Farwa's laptop, once)
+## The final run on the test set (this laptop, once)
 
-Everything below runs on Farwa's laptop only. The test months (Aug-Sep 2026) are read only here, and only by
-the two commands that carry `--final-test-run`. Without that switch they are never opened.
+The test set is used once. The code is frozen at tag `final-v1` (reader, classifier and tables never change
+after it). Only the two commands below read the test set; every development tool refuses it (`mt\guard.py`).
 
-1. Set up as above (clone, `pip install --require-hashes`, tests pass), and copy the two model files from Tuba's
-   laptop on a USB stick into `C:\mt-data\work\models`.
-2. Make the JSON files from the test PDFs:
+Where things are (all under `C:\mt-data`, never in the repository):
 
-```
-.venv\Scripts\python.exe -I tools\run_pipeline.py C:\mt-data\raw\test C:\mt-data\work\pipeline_test
-```
+| What | Folder |
+|---|---|
+| The 297 test applications' PDFs (downloaded from R2) | `raw\test` |
+| The list of the 297 folders and the scoring rule | `work\test_list\unpacked` |
+| MoneyThumb's answer key (Aug-Sep 2026 export for the 297) | `work\mt_test_297\mt_test_297.zip` |
+| Our results (JSON per application) and the run's printed totals | `work\final_test` |
 
-3. If MoneyThumb's results for the test applications are in an export zip, index it first (counts only):
-
-```
-.venv\Scripts\python.exe -I tools\index_export.py --final-test-run --zip <export zip> --out C:\mt-data\work\index_test
-```
-
-4. Compare (counts only). With the export zip:
+1. Check out the frozen version and check that the tests pass:
 
 ```
-.venv\Scripts\python.exe -I tools\compare_totals.py C:\mt-data\work\pipeline_test --final-test-run --zip <export zip> --index C:\mt-data\work\index_test\export_index.tsv
+git checkout final-v1
+.venv\Scripts\python.exe -m pytest -q
 ```
 
-   Or, if MoneyThumb's results are per-application CSVs (`<folder>\<folder>_accountslist.csv`):
+2. Make the JSON files from the test PDFs, once, and keep the printed totals:
 
 ```
-.venv\Scripts\python.exe -I tools\compare_totals.py C:\mt-data\work\pipeline_test --final-test-run --mt-csv <CSV folder>
+.venv\Scripts\python.exe -I tools\run_pipeline.py C:\mt-data\raw\test C:\mt-data\work\final_test\json > C:\mt-data\work\final_test\pipeline_totals.txt
 ```
 
-5. Share only what the screen shows in steps 2 and 4 (counts). The JSON files stay on the laptop.
+3. Score them (counts only), with the grader from `main` (it does not change our results):
 
-How statements are paired: same account (last 4 digits) and start date within 3 days. A statement with no account
-number (online activity printouts print none) is paired by its period when it is the only one, and MoneyThumb has
-only one statement with that period. Months cut from an activity printout start at the first and end at the last
-transaction date of the calendar month; the first month of a printout is left out (no balance printed before it).
+```
+git checkout main
+.venv\Scripts\python.exe -I tools\score_final.py --ours C:\mt-data\work\final_test\json --zip C:\mt-data\work\mt_test_297\mt_test_297.zip --list C:\mt-data\work\test_list\unpacked\batch_heldout.txt --pipeline-log C:\mt-data\work\final_test\pipeline_totals.txt
+```
+
+4. If the grader has a bug: fix only the grader (with a test on made-up data), run step 3 again on the same
+   JSON files, and add `--note "<what was fixed>"`. Never run step 2 again.
+5. Send only the report's counts to Farwa and the manager.
+
+The scoring rule (`SCORING_RULE_FOR_FINAL_RUN.md`, the same as Farwa's): per section and per application, our
+rows and MoneyThumb's latest record's rows must be the same multiset; out of all 297 (no output = not equal).
+The report also gives each section out of the fully read applications (every statement passed the balance
+check), and the balance-check counts. Row keys and number/date handling are listed in `mt\score_final.py`.
 
 ## Data rules
 
 - The JSON files contain real merchants' data. Keep them on this laptop. Do not open them in tools that upload
   data, and do not send them by email, chat or cloud.
 - Do not copy PDFs, JSON files or the model into the repository. The commit check refuses them anyway.
-- If anything might have gone where it should not: tell Tuba the same day.
+- If anything might have gone where it should not: tell Tuba at once; she tells Farwa at once, and Farwa tells
+  Chris (the data contact) the same day.

@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))  # -I leaves the repository off sys.path; add it explicitly
 
 from mt.reader_eval import evaluate, quiet, report  # noqa: E402
+from mt.guard import TestSetRefused, refuse_test_set  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -32,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--workers", type=int, default=4)
     args = p.parse_args(argv)
     out = args.out or args.data / "work" / "reader_out"
+    try:
+        refuse_test_set(args.data, out)
+    except TestSetRefused:
+        say("Refused: that path is part of the test set (used only by the final run).")
+        return 2
     if not (args.data / "raw" / "r2_dev").is_dir():
         say("Dev PDF folder not found under the data folder.")
         return 2

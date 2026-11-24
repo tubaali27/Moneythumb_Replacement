@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO))  # -I leaves the repository off sys.path; add it e
 
 from mt.compare_export import report, run  # noqa: E402
 from mt.export_index import FIRST_TEST_MONTH  # noqa: E402
+from mt.guard import TestSetRefused, refuse_test_set  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -31,6 +32,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--month", default="2026-06", help="export month, e.g. 2026-06 (2026-07 = the measurement)")
     p.add_argument("--limit", type=int, default=None, help="first N records only")
     args = p.parse_args(argv)
+    try:
+        refuse_test_set(args.zip)
+    except TestSetRefused:
+        say("Refused: that path is part of the test set (used only by the final run).")
+        return 2
     if args.month >= FIRST_TEST_MONTH:
         say("Test months are never opened.")
         return 2

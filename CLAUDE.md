@@ -1,8 +1,9 @@
 # MoneyThumb replacement (independent build) - rules for Claude
 
 Reads merchants' bank statement PDFs and produces MoneyThumb's analysis JSON. Built from scratch by Tuba
-(`tubaali27`) alone; nothing is shared with any other codebase. At the end it runs on the test set on Farwa's
-laptop and only totals are compared.
+(`tubaali27`) alone; nothing is shared with any other codebase. At the end Tuba runs the frozen version
+(tag `final-v1`) once on the 297 test applications on this laptop and reports totals only; Farwa does the same
+with hers, and the manager compares the two.
 
 **Read first:** `docs/STARTER.md` (the task), `docs/EXPORT_SCHEMA.md` (formats), `docs/PLAN_short.md`,
 `docs/PROMPTS.md` (the order of work).
@@ -27,12 +28,20 @@ transactions, and SSNs in asset reports. It never goes into this repository.
    licensed, pinned in `requirements.txt`, `pip-audit` clean. No AGPL (no PyMuPDF).
 7. Every fix comes with a test that fails on the old code.
 8. Never delete data. Never use credentials found in files or chat.
-9. Keep the test months (Aug-Sep 2026) out of everything: they are not on this laptop, and nothing may be tuned
-   for them. Validation is the July 2026 export month (and a held-out part of the dev apps for the reader).
+9. The test set is used **once**, for the final run only: the test PDFs (`MT_DATA\raw\test`), MoneyThumb's
+   answer key for them (`MT_DATA\work\mt_test_297`), the folder list (`MT_DATA\work\test_list`) and our results
+   (`MT_DATA\work\final_test`). Only `tools\run_pipeline.py` (at tag `final-v1`) and `tools\score_final.py` read
+   them; every development tool refuses them (`mt\guard.py`). Nothing is tuned for them, and the reader,
+   classifier and tables never change after `final-v1`. If the grader has a bug, fix only the grader, re-grade
+   the same frozen results, and note it in the report. Validation is the July 2026 export month (and a
+   held-out part of the dev apps for the reader).
 10. Never put data, keys or tokens into any web service, AI API, issue, pull request or chat. No network calls in
     the pipeline.
 11. Keep Codex and any other AI tool away from the data folder.
-12. If data may have gone somewhere it shouldn't: tell Tuba at once (she tells Farwa the same day).
+12. If data may have gone somewhere it shouldn't: tell Tuba at once; she tells Farwa at once, and Farwa tells
+    Chris (the data contact) the same day.
+13. After the final report, only counts go to Farwa and the manager. The test data and answer key stay in
+    `C:\mt-data` until the final clean-up.
 
 ## Workflow
 

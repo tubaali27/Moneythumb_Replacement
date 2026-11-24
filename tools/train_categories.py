@@ -20,6 +20,7 @@ sys.path.insert(0, str(REPO))  # -I leaves the repository off sys.path; add it e
 
 from mt import categories as cat  # noqa: E402
 from mt.category_eval import DEFAULT_EVERY, load, measure, rates, report  # noqa: E402
+from mt.guard import TestSetRefused, refuse_test_set  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -33,6 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scale", type=float, default=1.0, help="multiply the default 1-in-N sample sizes")
     p.add_argument("--max-rows", type=int, default=None, help="read only the first N rows (quick tries)")
     args = p.parse_args(argv)
+    try:
+        refuse_test_set(args.labels, args.models)
+    except TestSetRefused:
+        say("Refused: that path is part of the test set (used only by the final run).")
+        return 2
     repo_r = REPO.resolve()
     if args.models.resolve() == repo_r or repo_r in args.models.resolve().parents:
         say("The model folder must not be inside the repository.")

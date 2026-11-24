@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))  # -I leaves the repository off sys.path; add it explicitly
 
 from mt.labels import extract, report  # noqa: E402
+from mt.guard import TestSetRefused, refuse_test_set  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -29,6 +30,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--zip", type=Path, default=data / "raw" / "statementdata_upto_2026-07.zip")
     p.add_argument("--out", type=Path, default=data / "work" / "labels")
     args = p.parse_args(argv)
+    try:
+        refuse_test_set(args.zip, args.out)
+    except TestSetRefused:
+        say("Refused: that path is part of the test set (used only by the final run).")
+        return 2
     if not args.zip.is_file():
         say("Export zip not found at the given path.")
         return 2
