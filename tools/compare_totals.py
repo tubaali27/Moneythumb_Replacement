@@ -28,13 +28,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--index", type=Path, default=data / "work" / "index" / "export_index.tsv")
     p.add_argument("--mt-csv", type=Path, default=data / "work" / "mt_csv",
                    help="MoneyThumb CSVs per folder, for applications not in the export")
+    p.add_argument("--final-test-run", action="store_true",
+                   help="also read the test months: only for the final run on the test laptop")
     args = p.parse_args(argv)
-    for path in (args.our_folder, args.zip, args.index):
-        if not path.exists():
-            say("A required file or folder was not found (our folder, export zip or index).")
-            return 2
+    csv_root = args.mt_csv if args.mt_csv.is_dir() else None
+    have_export = args.zip.is_file() and args.index.is_file()
+    if not args.our_folder.is_dir() or not (have_export or csv_root):
+        say("A required file or folder was not found (our folder, and the export zip and index or the CSV folder).")
+        return 2
     try:
-        c = run(args.our_folder, args.zip, args.index, args.mt_csv if args.mt_csv.is_dir() else None)
+        if args.final_test_run:
+            say("Final test run: the test months are read.")
+        c = run(args.our_folder, args.zip if have_export else None, args.index if have_export else None, csv_root,
+                final_run=args.final_test_run)
     except Exception as exc:  # never print a message or traceback: they can hold data
         say(f"Failed: {type(exc).__name__}")
         return 1

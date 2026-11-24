@@ -196,6 +196,63 @@ def test_compare_totals_against_a_made_up_csv(setup, tmp_path):
     assert c[("statement fields", "total_credits differs")] == 1
 
 
+def _csv_of(rows, path, extra=()):
+    import csv as _csv
+    from mt.mt_csv import NEEDED
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = _csv.DictWriter(f, fieldnames=NEEDED)
+        w.writeheader()
+        for r in list(rows) + list(extra):
+            w.writerow({k: r.get(k, "") for k in NEEDED})
+    return path
+
+
+def test_compare_totals_matches_a_statement_without_account_by_period(setup, tmp_path):
+    """An activity printout prints no account number: our statement is matched by its period when it is the
+    only one, and MoneyThumb's is the only statement with that period."""
+    import copy
+    from collections import Counter
+    from mt import compare_totals as ct
+    rec = load(setup, "1001_app-good")
+    rows = rec["data"]["accountslist"]["data"]
+    path = _csv_of(rows, tmp_path / "1001_app-good_accountslist.csv")
+    ours = copy.deepcopy(rec["data"])
+    for r in ours["accountslist"]["data"]:
+        r["account"] = ""
+    c = Counter()
+    ct.compare_csv(ours, path, c)
+    assert c[("statements", "matched")] == 2 and c[("statements", "all fields equal")] == 2
+
+
+def test_compare_totals_does_not_guess_between_two_statements_of_one_period(setup, tmp_path):
+    import copy
+    from collections import Counter
+    from mt import compare_totals as ct
+    rec = load(setup, "1001_app-good")
+    rows = rec["data"]["accountslist"]["data"]
+    other = dict(rows[0], account="xxxx" + str((int(ct._last4(rows[0]["account"]) or 0) + 1111) % 10000).zfill(4))
+    path = _csv_of(rows, tmp_path / "1001_app-good_accountslist.csv", extra=[other])
+    ours = copy.deepcopy(rec["data"])
+    for r in ours["accountslist"]["data"]:
+        r["account"] = ""
+    c = Counter()
+    ct.compare_csv(ours, path, c)
+    assert c[("statements", "matched")] == 1  # the period with two MoneyThumb statements is left unmatched
+
+
+def test_compare_totals_with_csv_folder_only(setup, tmp_path):
+    """MoneyThumb's results as per-folder CSVs only (no export zip or index): the tool still compares."""
+    rec = load(setup, "1001_app-good")
+    folder = tmp_path / "mt_csv" / "1001_app-good"
+    folder.mkdir(parents=True)
+    _csv_of(rec["data"]["accountslist"]["data"], folder / "1001_app-good_accountslist.csv")
+    env = {"MT_DATA": str(tmp_path / "nothing"), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
+    res = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "compare_totals.py"), str(setup["out"]),
+                          "--mt-csv", str(tmp_path / "mt_csv")], capture_output=True, text=True, env=env, timeout=120)
+    assert res.returncode == 0, res.stdout[-300:]
+    assert "all fields equal: 2" in res.stdout
+
+
 def test_compare_totals_against_itself_agrees():
     from collections import Counter
     from mt import compare_totals as ct

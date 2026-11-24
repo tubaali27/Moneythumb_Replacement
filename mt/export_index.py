@@ -162,7 +162,8 @@ def check_out_dir(out: Path, repo: Path) -> None:
         raise ValueError("output folder is inside the repository; use MT_DATA\\work\\index")
 
 
-def build_index(zip_path: Path, out_dir: Path, repo: Path, progress=None) -> Totals:
+def build_index(zip_path: Path, out_dir: Path, repo: Path, progress=None, final_run: bool = False) -> Totals:
+    """final_run: also read the test months. Only for the one final run on the test laptop (STARTER.md §4)."""
     check_out_dir(out_dir, repo)
     out_dir.mkdir(parents=True, exist_ok=True)
     totals = Totals()
@@ -184,7 +185,7 @@ def build_index(zip_path: Path, out_dir: Path, repo: Path, progress=None) -> Tot
                 continue
             month = m.group(1)
             tag = month + (m.group(2) or "")
-            if month >= FIRST_TEST_MONTH:
+            if month >= FIRST_TEST_MONTH and not final_run:
                 totals.members_skipped_test_months += 1  # never opened
                 continue
             totals.members_read += 1
@@ -255,9 +256,11 @@ def report(t: Totals, seconds: float) -> list[str]:
     return lines
 
 
-def run(zip_path: Path, out_dir: Path, repo: Path, say) -> Totals:
+def run(zip_path: Path, out_dir: Path, repo: Path, say, final_run: bool = False) -> Totals:
     start = time.monotonic()
-    totals = build_index(zip_path, out_dir, repo, progress=lambda n: say(f"  ... {n} records"))
+    if final_run:
+        say("Final test run: the test months are read.")
+    totals = build_index(zip_path, out_dir, repo, progress=lambda n: say(f"  ... {n} records"), final_run=final_run)
     for line in report(totals, time.monotonic() - start):
         say(line)
     return totals
