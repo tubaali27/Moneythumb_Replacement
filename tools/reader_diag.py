@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO))
 
 from mt.diag import decision_masks, dev_groups, group_masks, ranked, summary_lines  # noqa: E402
 from mt.reader_eval import quiet  # noqa: E402
+from mt.guard import TestSetRefused, refuse_test_set  # noqa: E402
 from mt.screen import say  # noqa: E402
 
 
@@ -33,6 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--decisions", action="store_true", help="masks per reader decision")
     p.add_argument("--only", default="", help="decisions to show, comma-separated")
     args = p.parse_args(argv)
+    try:
+        refuse_test_set(args.data)
+    except TestSetRefused:
+        say("Refused: that path is part of the test set (used only by the final run).")
+        return 2
     tsv = args.data / "work" / "reader_out" / "statements.tsv"
     if not tsv.is_file():
         say("Run tools\\reader_eval.py first (statements.tsv not found).")

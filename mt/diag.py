@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from mt import reader
+from mt.guard import refuse_test_set
 from mt.mt_csv import load_accountslist
 from mt.reader_eval import is_held_out, quiet
 
@@ -113,6 +114,7 @@ def group_masks(data: Path, items: list, statuses=("failed", "not_read"), top: i
     for folder, pdf, status, _ in items:
         if status not in statuses or is_held_out(folder):
             continue
+        refuse_test_set(raw / folder)
         try:
             lines, _ = reader.pdf_lines(raw / folder / pdf)
         except Exception:
@@ -139,6 +141,7 @@ def decision_masks(data: Path, items: list, statuses=("failed",), top: int = 8, 
     for folder, pdf, status, _ in items:
         if status not in statuses or is_held_out(folder):
             continue
+        refuse_test_set(raw / folder)
         try:
             lines, n_pages = reader.pdf_lines(raw / folder / pdf)
         except Exception:

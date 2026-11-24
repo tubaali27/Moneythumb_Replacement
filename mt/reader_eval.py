@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
+from mt.guard import refuse_test_set
 from mt.mt_csv import MtRow, load_accountslist
 from mt.reader import Statement, read_pdf_all
 
@@ -132,6 +133,7 @@ def evaluate(data: Path, out: Path, repo: Path, workers: int = 4, progress=None)
     jobs: list[tuple[str, str, Path]] = []  # (folder, part, pdf)
     for folder in folders:
         fdir = raw / folder
+        refuse_test_set(fdir)
         if not fdir.is_dir():
             t.folders_missing += 1
             continue

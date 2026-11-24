@@ -81,6 +81,12 @@ this pack). Formats follow that file.
 
 ## 4. Splits (keep them; the final comparison depends on it)
 
+> **Changed on 23-24 November 2026:** the final run is no longer on Farwa's laptop. Tuba downloaded the 297 test
+> applications from R2 and received MoneyThumb's Aug-Sep 2026 answer key; both are on her laptop and are used
+> once, by the frozen version (tag `final-v1`). Each side scores its own version with the same rule and reports
+> counts only. Data incidents: Tuba -> Farwa at once -> Chris (data contact) the same day. See CLAUDE.md
+> rules 9, 12 and 13 and RUNNING.md. The rest of this page is the original brief.
+
 | Split | Reading (PDFs) | Analysis (export records) | Use |
 |---|---|---|---|
 | Development / training | the 141 dev applications (October 2026) on the drive | export months May 2024 - June 2026 | build and fix freely |
