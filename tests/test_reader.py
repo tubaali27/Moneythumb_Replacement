@@ -868,3 +868,35 @@ def test_a_dated_ending_row_with_only_a_balance_is_the_closing():
 def test_a_closing_line_wins_over_an_ending_row():
     st = _ending_row_statement([[("Ending", 80), ("Balance", 120), ("1,200.00", 300)]])
     assert st.closing == Decimal("1200.00") and st.status == "failed"
+
+
+def test_an_indented_continuation_under_a_row_is_not_a_heading():
+    """Found on dev: in a deposits section a row's description goes on, further indented, on the next line
+    ('ATM Withdrawal 1234 ...' as part of the text). Read as a heading it turned the next deposits into debits."""
+    rows = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Beginning", 80), ("Balance", 120), ("1,000.00", 300)],
+            [("Ending", 80), ("Balance", 120), ("1,300.00", 300)],
+            [("Deposits", 80)],
+            [("Date", 60), ("Description", 160), ("Amount", 550)],
+            [("06/02", 60), ("ELECTRONIC", 160), ("DEPOSIT", 210), ("200.00", 550)],
+            [("ATM", 150), ("Withdrawal", 210), ("1234", 240)],  # 25 points right of the description
+            [("06/03", 60), ("DEPOSIT", 160), ("100.00", 550)]]
+    st = reader.read_lines(reader.group_lines([w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]), 1)
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "credit"]
+    assert st.transactions[0].description.endswith("ATM Withdrawal 1234")
+
+
+def test_a_centred_heading_right_under_a_row_is_still_a_heading():
+    """Found on dev: 'Withdrawals' printed centred, right under the last deposit, starts a debits section."""
+    rows = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Beginning", 80), ("Balance", 120), ("1,000.00", 300)],
+            [("Ending", 80), ("Balance", 120), ("1,150.00", 300)],
+            [("Deposits", 80)],
+            [("Date", 60), ("Description", 160), ("Amount", 550)],
+            [("06/02", 60), ("DEPOSIT", 160), ("200.00", 550)],
+            [("Withdrawals", 330)],
+            [("06/03", 60), ("CARD", 160), ("50.00", 550)]]
+    st = reader.read_lines(reader.group_lines([w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]), 1)
+    assert st.status == "passed", st.problems
+    assert [t.direction for t in st.transactions] == ["credit", "debit"]
