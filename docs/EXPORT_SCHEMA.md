@@ -32,7 +32,7 @@ These were checked on 300 records, with digits masked (`9` = one or more digits)
 **2. Dates** (they differ by section):
 - **Transaction sections** (`credittrans`, `truecredittrans`, `untruecredittrans`, `xferitrans`, `xferotrans`, `mcatrans`, `nsftrans`, `overtrans`, `returnedtrans`, `reptrans`, `largetrans`), `dailybalance.date`, `dailycashflow.date` and `thumbprints.end_date`: **ISO `2026-06-01`**.
 - `accountslist.start_date` / `ending_date`: **`Jun 1, 2026`** (3-letter month, no leading zero on the day).
-- `monthlycashflow.month` / `.date`, `monthlymca.month`, `monthlynegativedays.month` and `monthlyrecovery.month`: **`June 2026`** (full month name).
+- `monthlycashflow.month`, `monthlymca.month`, `monthlynegativedays.month` and `monthlyrecovery.month`: **`June 2026`** (full month name).
 
 **3. Numbers are strings, plain decimals,** with **no `$` and no thousands commas**.
 - Transaction `amount`: e.g. `"1234.56"`. Debit sections such as `xferotrans` are **negative**: `"-1234.56"`.
@@ -70,7 +70,7 @@ Every section except `_metadata` and `metrics` is a dict with the keys **`column
 |---|---|
 | `dailybalance` | `date`, `DT_RowId`, then per account `<acct>_balance` and `<acct>_true_balance` |
 | `dailycashflow` | `date`, `DT_RowId`, then per account `<acct>_cash_flow` and `<acct>_true_cash_flow` |
-| `monthlycashflow` | as `dailycashflow`, plus `month` |
+| `monthlycashflow` | `month`, `DT_RowId`, then per account `<acct>_cash_flow`, `<acct>_true_cash_flow` (rows have no `date` key) |
 | `monthlynegativedays` | `month`, `DT_RowId`, `combined_total_count`, `combined_weekdays_with_negative_balance`, then per account `<acct>_total_count`, `<acct>_true_total_count`, `<acct>_weekdays_with_negative_balance`, `<acct>_weekdays_with_true_negative_balance` |
 
 `<acct>` patterns seen, most common first:

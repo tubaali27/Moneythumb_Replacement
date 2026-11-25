@@ -79,6 +79,17 @@ def test_monthly_tables():
     assert statement_month(s) == (2026, 5)  # 20 days in May, 11 in June
 
 
+def test_monthly_cash_flow_rows_have_month_only():
+    """MoneyThumb's monthlycashflow rows carry ``month`` and no ``date`` key (a whole-row section, so an extra
+    key makes every application unequal)."""
+    s = stmt(start=dt.date(2026, 5, 12), end=dt.date(2026, 6, 11),
+             txns=[Txn(dt.date(2026, 5, 20), Dec("-30.00"), "FEE")])
+    table = build([s])["monthlycashflow"]
+    for r in table["data"]:
+        assert set(r) == {"month", "DT_RowId", "xxxx1234_cash_flow", "xxxx1234_true_cash_flow"}
+    assert [c["name"] for c in table["columns"]] == ["month", "xxxx1234_cash_flow", "xxxx1234_true_cash_flow"]
+
+
 def test_monthly_mca():
     s = stmt(txns=[Txn(dt.date(2026, 6, 1), Dec("5000.00"), "FUNDING", kind="mca_in", lender="Fakelender One"),
                    Txn(dt.date(2026, 6, 8), Dec("-245.50"), "ACH", kind="mca_out", lender="Fakelender One"),
