@@ -13,7 +13,7 @@ Totals and percentages only. No data, names or account numbers. Updated with eac
 | 5 | Transaction categories | done (more possible later) |
 | 6 | Day and month tables, 27 metrics, MoneyThumb-shaped JSON | first version done; metrics being improved |
 | 7 | One command to run everything, RUNNING.md | done |
-| - | Final run on the test set (Aug-Sep 2026), totals compared | ready: steps in RUNNING.md; not run yet |
+| - | Final run on the test set (Aug-Sep 2026), totals compared | done 24 Nov 2026 (tag `final-v1`); see below |
 
 ## Step 2: export index
 
@@ -130,6 +130,45 @@ rule covers the export months and the 297 test applications.
 
 The dev applications are not in the export, so their 27 metrics cannot be compared; the metric logic is measured
 on July 2026 (Step 6).
+
+## Final run on the test set (24 November 2026)
+
+Run once, on this laptop, as RUNNING.md says. Code frozen at tag `final-v1` (`3a7d3be`) before the run; reader,
+classifier and tables unchanged since. 297 test applications (1,234 PDFs, downloaded from R2; 0 differences on
+check), against MoneyThumb's Aug-Sep 2026 answer key (297 records, 0 with an error). Graded once with
+`tools/score_final.py` (SCORING_RULE_FOR_FINAL_RUN.md, the same rule as Farwa's); no grader fix after the run.
+Before the tag the answer key was indexed once (counts only); no code changed because of it.
+
+Pipeline: 297 JSON files; statements **passed 906, failed the balance check 305, not checked 320** ("not checked"
+includes PDFs that are not statements); 53 applications with no passed statement. **181 of 297 applications
+fully read** (every statement passed the balance check).
+
+| Section | Equal / 297 | % | Equal / 181 fully read | % |
+|---|---|---|---|---|
+| metrics | 3 | 1.0% | 3 | 1.7% |
+| accountslist | 74 | 24.9% | 73 | 40.3% |
+| credittrans | 161 | 54.2% | 158 | 87.3% |
+| truecredittrans | 110 | 37.0% | 108 | 59.7% |
+| untruecredittrans | 116 | 39.1% | 109 | 60.2% |
+| xferitrans | 184 | 62.0% | 159 | 87.8% |
+| xferotrans | 59 | 19.9% | 55 | 30.4% |
+| nsftrans | 204 | 68.7% | 155 | 85.6% |
+| overtrans | 213 | 71.7% | 169 | 93.4% |
+| returnedtrans | 187 | 63.0% | 153 | 84.5% |
+| mcatrans | 56 | 18.9% | 47 | 26.0% |
+| dailybalance | 56 | 18.9% | 55 | 30.4% |
+| dailycashflow | 53 | 17.8% | 52 | 28.7% |
+| monthlycashflow | 0 | 0.0% | 0 | 0.0% |
+| monthlynegativedays | 79 | 26.6% | 78 | 43.1% |
+| monthlymca | 51 | 17.2% | 42 | 23.2% |
+| monthlyrecovery | 235 | 79.1% | 175 | 96.7% |
+
+Notes:
+- `monthlycashflow` is 0 because our rows carry an extra `date` column that MoneyThumb's rows do not have
+  (seen from column-name shapes only), so no row can be equal. Not fixed: the code is frozen. A lesson for a
+  next version, not to be tuned on this test set.
+- `metrics` needs all 27 values of an application equal at once, so it is rarely equal.
+- Choices the rule does not state: null = empty string; other text compared exactly; ISO dates compared as text.
 
 ## Safety
 
