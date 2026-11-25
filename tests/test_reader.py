@@ -845,3 +845,26 @@ def test_accounts_named_by_a_bare_number_before_their_table_are_split():
 def test_one_account_named_by_a_bare_number_is_not_split():
     blocks = reader.split_accounts(_two_account_lines(second_number=FIRST_NUMBER))
     assert len(blocks) == 1
+
+
+def _ending_row_statement(extra: list | None = None) -> reader.Statement:
+    rows = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Date", 60), ("Description", 160), ("Amount", 470), ("Balance", 590)],
+            [("06/01", 60), ("Beginning", 110), ("Balance", 160), ("1,000.00", 590)],
+            [("06/05", 60), ("CARD", 160), ("50.00-", 474), ("950.00", 590)],
+            [("06/09", 60), ("DEPOSIT", 160), ("150.00", 470), ("1,100.00", 590)],
+            [("06/30", 60), ("Ending", 110), ("Bal.", 150), ("Fwd", 180), ("1,100.00", 590)]] + (extra or [])
+    return reader.read_lines(reader.group_lines([w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]), 1)
+
+
+def test_a_dated_ending_row_with_only_a_balance_is_the_closing():
+    """Found on dev: the register ends with '06/30 Ending <words> 1,100.00' (only the Balance column filled),
+    and no other closing line. It is the closing balance, but only when nothing else gave one."""
+    st = _ending_row_statement()
+    assert st.status == "passed", st.problems
+    assert st.closing == Decimal("1100.00") and len(st.transactions) == 2
+
+
+def test_a_closing_line_wins_over_an_ending_row():
+    st = _ending_row_statement([[("Ending", 80), ("Balance", 120), ("1,200.00", 300)]])
+    assert st.closing == Decimal("1200.00") and st.status == "failed"

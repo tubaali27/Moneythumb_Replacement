@@ -606,6 +606,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
     held: Line | None = None  # a dated line with no amount: its amounts may be on the next line
+    ending_row: Decimal | None = None  # '06/30 Ending ... 1,100.00' with only the Balance column filled
     section: list[Transaction] = []  # transactions since the last heading (checked against its total line)
     while qi < len(queue):
         ln = queue[qi]
@@ -739,6 +740,9 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                     txn_amounts.append((kind, v, w))
             if not txn_amounts:
                 note("date_balance_only")
+                words = [w.text.lower() for w in ln.words[used:] if parse_amount(w.text) is None]
+                if balance is not None and words and words[0] == "ending":
+                    ending_row = balance  # the last one counts; used only if no closing line is found
                 last = None
                 continue
             first_amount_x = min(w.x0 for _, _, w in txn_amounts)
@@ -782,6 +786,9 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                 held = ln
         last = None
 
+    if st.closing is None and ending_row is not None:
+        st.closing = ending_row
+        st.warnings.append("closing_from_ending_row")
     _drop_repeated_tables(st)
     _skip_returned_listing(st)
     if not st.transactions and st.opening is None and st.closing is None and _looks_like_form(texts):
