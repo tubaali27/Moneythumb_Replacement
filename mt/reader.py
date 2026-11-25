@@ -692,6 +692,15 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                 summary = None
 
         heading = _heading_direction(ln)
+        # A row's description going on, a little further indented, right under it ('ATM Withdrawal ...' inside a
+        # deposit's text) is not a heading: real headings start at or left of the description, or are centred.
+        if (heading and date is None and last is not None and last_line is not None and desc_x is not None
+                and ln.page == last_line.page and 0 < ln.top - last_line.top < 2.2 * ROW_HINT
+                and desc_x + 6 < ln.words[0].x0 < desc_x + CONTINUATION_INDENT):
+            note("wrapped")
+            last.description += " " + ln.text
+            last_line = ln
+            continue
         if heading and date is None:
             note(f"heading_{heading}")
             mode, last = heading, None
@@ -810,6 +819,7 @@ def _looks_like_form(texts: list[str]) -> bool:
 
 
 ROW_HINT = 14.0  # typical line height in points
+CONTINUATION_INDENT = 60.0  # points right of the description start; a centred heading is further
 
 
 def _drop_repeated_tables(st: Statement, share: float = 0.9) -> None:
