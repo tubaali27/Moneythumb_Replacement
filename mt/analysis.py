@@ -215,7 +215,7 @@ def build(stmts: list[Stmt]) -> dict:
     mc_rows, neg_rows = [], []
     for n, m in enumerate(months, start=1):
         name = fmt_month(*m)
-        r = {"date": name, "DT_RowId": f"row_{n}", "month": name}
+        r = {"DT_RowId": f"row_{n}", "month": name}  # month only: no "date" key (as the export)
         g = {"month": name, "DT_RowId": f"row_{n}"}
         combined = [d for d in in_month[m] if sum((per[lab][d].balance for lab in labels if d in per[lab]), ZERO) < 0]
         g["combined_total_count"] = str(len(combined))
@@ -233,8 +233,8 @@ def build(stmts: list[Stmt]) -> dict:
             g[f"{lab}_weekdays_with_true_negative_balance"] = ", ".join(f"{d:%m/%d/%Y}" for d in tneg)
         mc_rows.append(r)
         neg_rows.append(g)
-    data["monthlycashflow"] = _table(["date", "DT_RowId", "month"] + wide(["cash_flow", "true_cash_flow"])[2:],
-                                     mc_rows, "")
+    flow_cols = wide(["cash_flow", "true_cash_flow"])[2:]
+    data["monthlycashflow"] = _table(["date", "DT_RowId", "month"] + flow_cols, mc_rows, "", ["month"] + flow_cols)
     data["monthlynegativedays"] = _table(
         ["month", "DT_RowId", "combined_total_count", "combined_weekdays_with_negative_balance"]
         + [f"{lab}_{s}" for lab in labels for s in ("total_count", "true_total_count",

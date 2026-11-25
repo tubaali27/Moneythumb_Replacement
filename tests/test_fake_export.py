@@ -211,7 +211,7 @@ def test_daily_and_monthly_formats(export):
                     else:
                         assert AMOUNT.match(v), (name, k)
         for r in data["monthlycashflow"]["data"]:
-            assert MONTH.match(r["month"]) and MONTH.match(r["date"])
+            assert MONTH.match(r["month"]) and "date" not in r
         for name in ("monthlymca", "monthlynegativedays", "monthlyrecovery"):
             assert all(MONTH.match(r["month"]) for r in data[name]["data"])
         for r in data["monthlynegativedays"]["data"]:

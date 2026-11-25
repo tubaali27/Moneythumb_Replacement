@@ -430,7 +430,7 @@ def _build_data(rng: random.Random, statements: list[Statement], labels: list[st
     mc_rows, mn_rows, mm_rows = [], [], []
     for n, (y, m) in enumerate(months, start=1):
         mdays = _days(y, m)
-        r = {"date": fmt_month(y, m), "DT_RowId": f"row_{n}", "month": fmt_month(y, m)}
+        r = {"DT_RowId": f"row_{n}", "month": fmt_month(y, m)}  # no "date" key in the rows
         neg = {"month": fmt_month(y, m), "DT_RowId": f"row_{n}"}
         comb_all = comb_wk = 0
         for d in mdays:
