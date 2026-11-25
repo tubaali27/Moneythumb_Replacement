@@ -266,3 +266,19 @@ def test_compare_totals_against_itself_agrees():
     assert c[("statements", "all fields equal")] == 1
     assert c[("applications", "every MoneyThumb statement matched")] == 1
     assert not [k for k in c if k[0] == "metrics" and k[1].endswith("differs")]
+
+
+def test_an_account_with_no_transactions_is_not_listed(setup, tmp_path):
+    """MoneyThumb lists no statement without transactions (0 of its dev statements): an account with no activity
+    in a combined PDF (opening = closing, no rows) is left out of the record, not flagged as a failure."""
+    from mt import reader
+    real = reader.read_pdf_all(pdfgen.write_pdf(setup["a"], tmp_path / "june.pdf"))
+    empty = reader.Statement(status="passed", period_start=real[0].period_start, period_end=real[0].period_end,
+                             account="xxxx4321", opening=real[0].closing, closing=real[0].closing)
+    model = cat.Model.load(setup["data"] / "work" / "models")
+    t = pipeline.Totals()
+    rec = pipeline.application_record("1_app", [(real + [empty], None)], model, t)
+    d = rec["data"]
+    assert [r["account"] for r in d["accountslist"]["data"]] == [real[0].account]
+    assert d["_metadata"]["warnings"] == [] and d["_metadata"]["someTransactionsExcludedDueToValidationFailures"] is False
+    assert t.statements["passed"] == 2 and t.passed_without_transactions == 1

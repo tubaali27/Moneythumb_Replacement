@@ -890,6 +890,25 @@ def _account_of_line(text: str) -> str | None:
     return find_account([text])
 
 
+_BARE_NUMBER = re.compile(r"^\d{8,17}$")
+
+
+def _bare_account_of_line(ln: Line) -> str | None:
+    """'FAKE BUSINESS <10 digits>': words, then a bare account number, no amount and no date. Only a candidate:
+    split_accounts keeps it when the account's own beginning balance starts the table right below."""
+    toks = ln.text.split()
+    if len(toks) < 2 or not _BARE_NUMBER.match(toks[-1]) or any(parse_amount(t) is not None for t in toks):
+        return None
+    if leading_date(toks, None, None)[1]:
+        return None
+    return "xxxx" + toks[-1][-4:]
+
+
+def _opening_line(ln: Line) -> bool:
+    low = ln.text.lower()
+    return any(k in low for k in OPENING) and any(parse_amount(w.text) is not None for w in ln.words)
+
+
 def split_accounts(lines: list[Line], look: int = 15) -> list[tuple[str | None, list[Line]]]:
     """A combined statement: an account number line followed (before any column header, within `look` lines)
     by that account's own beginning-balance line starts a new statement. Split only if 2+ different accounts
@@ -897,15 +916,22 @@ def split_accounts(lines: list[Line], look: int = 15) -> list[tuple[str | None, 
     starts: list[tuple[int, str]] = []
     for i, ln in enumerate(lines):
         acct = _account_of_line(ln.text)
-        if acct is None or any(a == acct for _, a in starts):
+        if acct is not None:
+            if any(a == acct for _, a in starts):
+                continue
+            for j in range(i + 1, min(i + 1 + look, len(lines))):
+                if _header_columns(lines[j]):
+                    break
+                if _opening_line(lines[j]):
+                    starts.append((i, acct))
+                    break
             continue
-        for j in range(i + 1, min(i + 1 + look, len(lines))):
-            if _header_columns(lines[j]):
-                break
-            low = lines[j].text.lower()
-            if any(k in low for k in OPENING) and any(parse_amount(w.text) is not None for w in lines[j].words):
-                starts.append((i, acct))
-                break
+        # A bare account number ('FAKE BUSINESS <10 digits>') counts only right above its table: the very next
+        # line is the column header and the one after it the beginning balance.
+        acct = _bare_account_of_line(ln)
+        if (acct is not None and not any(a == acct for _, a in starts) and i + 2 < len(lines)
+                and _header_columns(lines[i + 1]) and _opening_line(lines[i + 2])):
+            starts.append((i, acct))
     if len(starts) < 2:
         return [(None, lines)]
     bounds = [0] + [i for i, _ in starts[1:]] + [len(lines)]

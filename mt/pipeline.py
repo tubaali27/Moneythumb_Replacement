@@ -33,6 +33,7 @@ class Totals:
     pdf_errors: Counter = field(default_factory=Counter)  # exception type -> PDFs
     json_written: int = 0
     applications_without_a_passed_statement: int = 0
+    passed_without_transactions: int = 0  # an account with no activity: passed, but not listed (as MoneyThumb)
     transactions: Counter = field(default_factory=Counter)  # credit / debit
 
 
@@ -101,6 +102,11 @@ def application_record(folder: str, results: list[tuple[list[Statement] | None, 
             else:
                 warnings.append("statement_not_used_" + (st.problems[0] if st.problems else st.status))
     excluded = len(warnings) > 0
+    # MoneyThumb lists no statement without transactions; keep them only if nothing else passed
+    active = [st for st in passed if st.transactions]
+    if active:
+        t.passed_without_transactions += len(passed) - len(active)
+        passed = active
     if passed:
         data = build(to_stmts(passed, model, t))
     else:
@@ -142,6 +148,7 @@ def report(t: Totals, seconds: float) -> list[str]:
     out = [f"Applications: {t.applications}   PDFs: {t.pdfs}   JSON files written: {t.json_written}",
            f"Statements: passed {s['passed']}, failed the balance check {s['failed']}, not read {s['not_read']}",
            f"Applications with no statement that passed: {t.applications_without_a_passed_statement}",
+           f"Passed statements with no transactions (not listed): {t.passed_without_transactions}",
            f"Transactions labelled: credits {t.transactions['credit']}, debits {t.transactions['debit']}"]
     if t.pdf_errors:
         out.append("PDFs not read (error type): " + ", ".join(f"{k} {v}" for k, v in sorted(t.pdf_errors.items())))
