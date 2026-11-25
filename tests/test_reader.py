@@ -804,3 +804,44 @@ def test_sign_printed_apart_before_its_number_is_still_joined():
     ws = _words([("TOTAL", 100), ("$", 300), ("1,234.56", 400), ("FEE", 450), ("-", 470), ("5.00", 520)], 100)
     (line,) = reader.group_lines(ws)
     assert [w.text for w in line.words] == ["TOTAL", "$1,234.56", "FEE", "-5.00"]
+
+
+FIRST_NUMBER = "12345" + "67890"  # made up; split so the source holds no account-like number
+SECOND_NUMBER = "98765" + "04321"
+
+
+def _two_account_lines(second_number: str = SECOND_NUMBER) -> list[reader.Line]:
+    """Made up: a summary of two accounts, then each account's section: a name line ending in the bare account
+    number, the column header, and its beginning balance as the table's first row."""
+    rows = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Summary", 60), ("of", 90), ("Accounts", 130)],
+            [(FIRST_NUMBER, 100), ("1,000.00", 300), ("950.00", 400)],
+            [(second_number, 100), ("500.00", 300), ("600.00", 400)],
+            [("CHECKING", 60)], [("FAKE", 60), ("BUSINESS", 110), (FIRST_NUMBER, 200)],
+            [("Date", 60), ("Description", 160), ("Amount", 470), ("Balance", 590)],
+            [("06/01", 60), ("Beginning", 110), ("Balance", 160), ("1,000.00", 590)],
+            [("06/05", 60), ("CARD", 160), ("50.00-", 474), ("950.00", 590)],
+            [("06/30", 60), ("Ending", 110), ("Balance", 160), ("950.00", 590)],
+            [("SAVINGS", 60)], [("FAKE", 60), ("RESERVE", 110), (second_number, 200)],
+            [("Date", 60), ("Description", 160), ("Amount", 470), ("Balance", 590)],
+            [("06/01", 60), ("Beginning", 110), ("Balance", 160), ("500.00", 590)],
+            [("06/09", 60), ("DEPOSIT", 160), ("100.00", 470), ("600.00", 590)],
+            [("06/30", 60), ("Ending", 110), ("Balance", 160), ("600.00", 590)]]
+    return reader.group_lines([w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)])
+
+
+def test_accounts_named_by_a_bare_number_before_their_table_are_split():
+    """Found on dev: two accounts in one PDF, each section starting with a name line that ends in the bare
+    account number (no word 'account'), then the column header, then its beginning balance."""
+    lines = _two_account_lines()
+    blocks = reader.split_accounts(lines)
+    assert [acct for acct, _ in blocks] == ["xxxx7890", "xxxx4321"]
+    period = reader.document_period([ln.text for ln in lines])  # as read_pdf_all does
+    sts = [reader.read_lines(b, 1, period=period, account=a) for a, b in blocks]
+    assert [(s.status, s.opening, s.closing, len(s.transactions)) for s in sts] == [
+        ("passed", Decimal("1000.00"), Decimal("950.00"), 1), ("passed", Decimal("500.00"), Decimal("600.00"), 1)]
+
+
+def test_one_account_named_by_a_bare_number_is_not_split():
+    blocks = reader.split_accounts(_two_account_lines(second_number=FIRST_NUMBER))
+    assert len(blocks) == 1
