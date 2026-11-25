@@ -785,3 +785,22 @@ def test_statement_with_a_period_is_never_split_by_month(tmp_path):
     sts = reader.read_pdf_all(pdfgen.write_pdf(spec, tmp_path / "s.pdf"))
     assert len(sts) == 1 and sts[0].status == "passed"
     assert (sts[0].period_start, sts[0].period_end) == (spec.start, spec.end)
+
+
+def test_trailing_minus_printed_apart_stays_with_its_amount():
+    """Found on dev: a debit printed '50.00-' where the '-' comes out as a word of its own, touching the amount.
+    It was glued to the balance after it instead ('-950.00'): the debit read as a credit, the balance negative."""
+    rows = [[("Date", 60), ("Description", 160), ("Amount", 470), ("Balance", 590)],
+            [("06/05", 60), ("CARD", 160), ("PURCHASE", 220), ("50.00", 470), ("-", 474), ("950.00", 590)],
+            [("06/09", 60), ("DEPOSIT", 160), ("150.00", 470), ("1,100.00", 590)]]
+    st = _statement(rows)  # opening 1,000.00, closing 1,100.00
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.amount, t.balance) for t in st.transactions] == [
+        ("debit", Decimal("50.00"), Decimal("950.00")), ("credit", Decimal("150.00"), Decimal("1100.00"))]
+
+
+def test_sign_printed_apart_before_its_number_is_still_joined():
+    """'$' or '-' standing before its number (not touching an amount on its left) still joins that number."""
+    ws = _words([("TOTAL", 100), ("$", 300), ("1,234.56", 400), ("FEE", 450), ("-", 470), ("5.00", 520)], 100)
+    (line,) = reader.group_lines(ws)
+    assert [w.text for w in line.words] == ["TOTAL", "$1,234.56", "FEE", "-5.00"]

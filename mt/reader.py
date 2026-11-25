@@ -286,6 +286,9 @@ class Line:
         return " ".join(w.text for w in self.words)
 
 
+TOUCH = 2.0  # points: a sign this close to a number is part of it
+
+
 def group_lines(words: list[Word], tol: float = 3.0) -> list[Line]:
     lines: list[Line] = []
     for w in sorted(words, key=lambda w: (w.page, w.top, w.x0)):
@@ -296,7 +299,15 @@ def group_lines(words: list[Word], tol: float = 3.0) -> list[Line]:
     for ln in lines:
         ln.words.sort(key=lambda w: w.x0)
         merged: list[Word] = []
-        for w in ln.words:  # "$" printed apart from its number
+        for i, w in enumerate(ln.words):
+            # '50.00' '-' with the '-' touching the amount and apart from what follows: a trailing minus
+            if (w.text == "-" and merged and parse_amount(merged[-1].text) is not None
+                    and w.x0 - merged[-1].x1 <= TOUCH
+                    and (i + 1 == len(ln.words) or ln.words[i + 1].x0 - w.x1 > TOUCH)):
+                prev = merged.pop()
+                merged.append(Word(prev.text + "-", prev.x0, w.x1, prev.top, prev.page))
+                continue
+            # "$" printed apart from its number
             if merged and merged[-1].text in ("$", "-$", "-") and parse_amount(w.text) is not None:
                 prev = merged.pop()
                 w = Word(prev.text + w.text, prev.x0, w.x1, w.top, w.page)
