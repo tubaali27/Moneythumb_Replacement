@@ -74,6 +74,22 @@ If MoneyThumb's results for the same applications are on the laptop (the export 
 
 It prints counts only: statements matched, how many have equal totals, and how many of the 27 metrics are equal.
 
+## Building the category model (version 2)
+
+`final-v1` used the model in `C:\mt-data\work\models`; leave it there unchanged. Version 2 adds ordinary debits
+read from the dev PDFs (the export lists only special debits, so the first model called too many debits MCA
+payments or transfers out) and is saved to its own folder:
+
+```
+cd C:\mt\moneythumb
+.venv\Scripts\python.exe -I toolseader_eval.py
+.venv\Scripts\python.exe -I tools\extract_pdf_debits.py
+.venv\Scripts\python.exe -I tools	rain_categories.py --measure val --models C:\mt-data\work\models_v2
+```
+
+Then run the pipeline with `--models C:\mt-data\work\models_v2`. Only dev folders are used (never the held-out
+part or the test set).
+
 ## The final run on the test set (this laptop, once)
 
 The test set is used once. The code is frozen at tag `final-v1` (reader, classifier and tables never change
