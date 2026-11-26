@@ -213,3 +213,36 @@ def test_in_train_groups_only_for_july_rows():
     assert {g for g, _ in s.months} == {"all"}
     val_c, val_d = rows(60, 13, "val")
     assert {g for g, _ in measure(model, val_c, val_d).months} == {"all", "application not in train"}
+
+
+def _interest_rows(new_true: str) -> list[dict]:
+    """Made up: 'other' credits that say interest or dividend; true before the rule change, `new_true` after."""
+    out = []
+    for i in range(60):
+        month = "2025-06" if i < 30 else "2026-03"
+        out.append({"split": "train", "export_month": month, "record": str(i), "application_id": f"app{i}",
+                    "app_in_train": "0", "date": "2026-03-01", "amount": "1.23", "side": "credit", "kind": "other",
+                    "true": "1" if month < "2026" else new_true, "lender": "", "type": "", "number": "",
+                    "description": "INTEREST PAYMENT" if i % 2 else "DIVIDEND PAID", "memo": ""})
+    return out
+
+
+def test_interest_and_dividend_are_not_true_revenue_under_the_current_rule(tmp_path):
+    """Found on dev PDFs: since 2026-02 MoneyThumb counts interest and dividend credits as not true revenue;
+    the model, trained on all months, still called many true."""
+    cr, dr = rows(300, 1)
+    model = cat.train(cr + _interest_rows("0"), dr)
+    assert model.untrue_rules == ["interest_or_dividend"]
+    model.save(tmp_path)
+    loaded = cat.Model.load(tmp_path)
+    got = loaded.credits([{"description": "INTEREST PAYMENT", "amount": "1.23"},
+                          {"description": "MONTHLY DIVIDEND", "amount": "2.00"},
+                          {"description": "CARD SETTLEMENT BATCH 1234", "amount": "100.00"}])
+    assert [t for t, _, _ in got[:2]] == [False, False]
+    assert got[2][0] is True
+
+
+def test_untrue_rule_is_dropped_when_recent_months_disagree():
+    cr, dr = rows(300, 1)
+    model = cat.train(cr + _interest_rows("1"), dr)
+    assert model.untrue_rules == []

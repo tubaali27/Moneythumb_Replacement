@@ -13,7 +13,9 @@ overdraft, returned.
 - True revenue follows MoneyThumb's current rule (seen in the export by month, counts only): a transfer in,
   an MCA funding or a returned item is never true revenue (returned since 2026-02, transfers since 2026-06;
   earlier months counted some as true). So only an "other" credit can be true, and the true/untrue model
-  learns from "other" credits only (TRUE_ONLY_KIND).
+  learns from "other" credits only (TRUE_ONLY_KIND). Since 2026-02 interest and dividend credits are not true
+  revenue either (earlier months counted nearly all as true): a clear rule (UNTRUE_RULES), kept only where it is
+  right on the training months since that change.
 """
 
 from __future__ import annotations
@@ -41,6 +43,11 @@ DEBIT_RULES = [
     (re.compile(r"\bNSF\b|INSUFFICIENT FUNDS|NON[- ]?SUFFICIENT"), "nsf"),
     (re.compile(r"\bOVERDRAFT\b|\bOD (?:FEE|CHARGE|ITEM)\b"), "overdraft"),
 ]
+
+# Clear rules (credits): a description pattern -> never true revenue, under MoneyThumb's rule since CURRENT_RULE_FROM.
+UNTRUE_RULES = [("interest_or_dividend", re.compile(r"\bINTEREST\b|\bDIVIDENDS?\b"))]
+CURRENT_RULE_FROM = "2026-02"
+UNTRUE_RULE_MIN_ROWS = 20
 
 _VEC = HashingVectorizer(n_features=N_FEATURES, alternate_sign=False, ngram_range=(1, 2), lowercase=False,
                          token_pattern=r"[^\s]+", norm="l2")
@@ -162,6 +169,7 @@ class Model:
     lenders: dict[str, str] = field(default_factory=dict)  # lender_key -> lender
     lender_phrases: dict[str, str] = field(default_factory=dict)  # phrase -> lender
     mca_phrases: list[str] = field(default_factory=list)  # phrases mostly seen on MCA rows
+    untrue_rules: list[str] = field(default_factory=list)  # names of UNTRUE_RULES that are kept
 
     def lender_of(self, description: str) -> str:
         """The exact description's lender, else the lender of the longest known phrase in it."""
@@ -181,7 +189,8 @@ class Model:
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         arrays, meta = {}, {"n_features": N_FEATURES, "rules": self.rules, "lenders": self.lenders,
-                            "lender_phrases": self.lender_phrases, "mca_phrases": self.mca_phrases, "models": {}}
+                            "lender_phrases": self.lender_phrases, "mca_phrases": self.mca_phrases,
+                            "untrue_rules": self.untrue_rules, "models": {}}
         for name in ("credit_true", "credit_kind", "debit_kind"):
             lin: Linear = getattr(self, name)
             arrays[f"{name}_coef"] = lin.coef
@@ -198,7 +207,7 @@ class Model:
         with np.load(folder / "categories.npz", allow_pickle=False) as z:
             lins = {n: Linear(meta["models"][n], z[f"{n}_coef"], z[f"{n}_intercept"]) for n in meta["models"]}
         return cls(lins["credit_true"], lins["credit_kind"], lins["debit_kind"], meta["rules"], meta["lenders"],
-                   meta.get("lender_phrases", {}), meta.get("mca_phrases", []))
+                   meta.get("lender_phrases", {}), meta.get("mca_phrases", []), meta.get("untrue_rules", []))
 
     # ------------------------------------------------------------------ predict
     def credits(self, rows: list[dict]) -> list[tuple[bool, str, str]]:
@@ -206,8 +215,15 @@ class Model:
         texts = self.texts(rows)
         trues = self.credit_true.predict(texts)
         kinds = self.credit_kind.predict(texts)
-        return [(t == "true" and k == TRUE_ONLY_KIND, k, self.lender_of(r["description"]) if k == "mca_in" else "")
+        return [(t == "true" and k == TRUE_ONLY_KIND and not self.untrue_by_rule(r), k,
+                 self.lender_of(r["description"]) if k == "mca_in" else "")
                 for r, t, k in zip(rows, trues, kinds)]
+
+    def untrue_by_rule(self, row: dict) -> bool:
+        if not self.untrue_rules:
+            return False
+        t = norm_text(row["description"], row.get("memo", ""))
+        return any(name in self.untrue_rules and pat.search(t) for name, pat in UNTRUE_RULES)
 
     def debits(self, rows: list[dict]) -> list[tuple[str, str]]:
         kinds = self.debit_kind.predict(self.texts(rows))
@@ -270,6 +286,21 @@ def rule_precision(rows: list[dict]) -> dict[str, tuple[int, int]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
+def untrue_rule_precision(credit_rows: list[dict]) -> dict[str, tuple[int, int]]:
+    """For each credit rule, on "other" credits of the months since CURRENT_RULE_FROM: (rows it fires on, of which
+    MoneyThumb says not true revenue)."""
+    out = {name: [0, 0] for name, _ in UNTRUE_RULES}
+    for r in credit_rows:
+        if r.get("kind") != TRUE_ONLY_KIND or (r.get("export_month") or "") < CURRENT_RULE_FROM:
+            continue
+        t = norm_text(r["description"], r.get("memo", ""))
+        for name, pat in UNTRUE_RULES:
+            if pat.search(t):
+                out[name][0] += 1
+                out[name][1] += r["true"] not in ("1", 1, True)
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 def train(credit_rows: list[dict], debit_rows: list[dict], min_rule_precision: float = 0.99, seed: int = 0,
           rates: dict[tuple[str, str], float] | None = None) -> Model:
     """rates: (side, kind) -> share of those rows kept in the training sample (1.0 when not given)."""
@@ -290,4 +321,6 @@ def train(credit_rows: list[dict], debit_rows: list[dict], min_rule_precision: f
                                   {k: rates.get(("debit", k), 1.0) for k in DEBIT_KINDS})
     prec = rule_precision(debit_rows)
     model.rules = [k for k, (n, ok) in prec.items() if n and ok / n >= min_rule_precision]
+    model.untrue_rules = [k for k, (n, ok) in untrue_rule_precision(credit_rows).items()
+                          if n >= UNTRUE_RULE_MIN_ROWS and ok / n >= min_rule_precision]
     return model
