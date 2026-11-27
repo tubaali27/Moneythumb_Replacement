@@ -61,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
         for name, (n, ok) in cat.untrue_rule_precision(tc).items():
             say(f"Rule '{name}' (not true revenue) on training credits since {cat.CURRENT_RULE_FROM}: fires {n}, "
                 f"MoneyThumb agrees {ok}")
+        for name, (n, ok) in cat.not_mca_rule_precision(td).items():
+            say(f"Rule '{name}' (not an MCA payment) on training debits since its change: fires {n}, "
+                f"MoneyThumb agrees {ok}")
         extra = load_rows(args.extra_debits) if args.extra_debits.is_file() else []
         say(f"Ordinary debits from dev PDFs added to training: {len(extra)}")
         model = cat.train(tc, td + extra, rates=rates(every))

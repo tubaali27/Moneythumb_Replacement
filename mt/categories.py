@@ -16,6 +16,9 @@ overdraft, returned.
   learns from "other" credits only (TRUE_ONLY_KIND). Since 2026-02 interest and dividend credits are not true
   revenue either (earlier months counted nearly all as true): a clear rule (UNTRUE_RULES), kept only where it is
   right on the training months since that change.
+- MCA payments follow MoneyThumb's current rule too: since 2025-08 a fee is never an MCA payment (earlier months
+  called a few so). A clear rule (NOT_MCA_RULES), kept only where it is right since that change; such a row gets
+  the model's next best kind.
 """
 
 from __future__ import annotations
@@ -48,6 +51,16 @@ DEBIT_RULES = [
 UNTRUE_RULES = [("interest_or_dividend", re.compile(r"\bINTEREST\b|\bDIVIDENDS?\b"))]
 CURRENT_RULE_FROM = "2026-02"
 UNTRUE_RULE_MIN_ROWS = 20
+
+# Clear rules (debits): a description pattern -> never an MCA payment, under MoneyThumb's rule since the month given
+# (seen in the export by month, counts only). The model's next best kind is used instead.
+NOT_MCA_RULES = [("fee", re.compile(r"\bFEES?\b"), "2025-08")]
+
+# The debit model's MCA-payment score is lowered by this much. Trained on the export's rows, the model calls too
+# many debits of a full statement MCA payments. On the dev PDFs (not the held-out part, counts only) statements
+# whose MCA-payment total equals MoneyThumb's: 240 of 320 with no shift, 268 with 2, 269 with 3.5. 2 is used: it is
+# best on statements that have MCA payments, and a larger shift misses more lenders altogether (the safer choice).
+MCA_OUT_SHIFT = 2.0
 
 _VEC = HashingVectorizer(n_features=N_FEATURES, alternate_sign=False, ngram_range=(1, 2), lowercase=False,
                          token_pattern=r"[^\s]+", norm="l2")
@@ -129,7 +142,8 @@ class Linear:
         order = [list(m.classes_).index(c) for c in classes if c in m.classes_]
         return cls([c for c in classes if c in m.classes_], coef[order], icpt[order])
 
-    def predict(self, texts: list[str]) -> list[str]:
+    def predict(self, texts: list[str], never: list[str | None] | None = None) -> list[str]:
+        """never: per text, a class it may not get (None: any); the next best class is given instead."""
         if not texts:
             return []
         if len(self.classes) == 1:  # trained on one class only
@@ -137,7 +151,10 @@ class Linear:
         x = _VEC.transform(texts)
         s = np.asarray(x @ self.coef.T) + self.intercept
         if s.shape[1] == 1:  # binary: positive score -> second class
-            return [self.classes[1] if v > 0 else self.classes[0] for v in s[:, 0]]
+            s = np.column_stack([np.zeros(len(texts)), s[:, 0]])
+        for row, cls in enumerate(never or []):
+            if cls in self.classes:
+                s[row, self.classes.index(cls)] = -np.inf
         return [self.classes[i] for i in s.argmax(axis=1)]
 
 
@@ -170,6 +187,7 @@ class Model:
     lender_phrases: dict[str, str] = field(default_factory=dict)  # phrase -> lender
     mca_phrases: list[str] = field(default_factory=list)  # phrases mostly seen on MCA rows
     untrue_rules: list[str] = field(default_factory=list)  # names of UNTRUE_RULES that are kept
+    not_mca_rules: list[str] = field(default_factory=list)  # names of NOT_MCA_RULES that are kept
 
     def lender_of(self, description: str) -> str:
         """The exact description's lender, else the lender of the longest known phrase in it."""
@@ -190,7 +208,7 @@ class Model:
         folder.mkdir(parents=True, exist_ok=True)
         arrays, meta = {}, {"n_features": N_FEATURES, "rules": self.rules, "lenders": self.lenders,
                             "lender_phrases": self.lender_phrases, "mca_phrases": self.mca_phrases,
-                            "untrue_rules": self.untrue_rules, "models": {}}
+                            "untrue_rules": self.untrue_rules, "not_mca_rules": self.not_mca_rules, "models": {}}
         for name in ("credit_true", "credit_kind", "debit_kind"):
             lin: Linear = getattr(self, name)
             arrays[f"{name}_coef"] = lin.coef
@@ -207,7 +225,8 @@ class Model:
         with np.load(folder / "categories.npz", allow_pickle=False) as z:
             lins = {n: Linear(meta["models"][n], z[f"{n}_coef"], z[f"{n}_intercept"]) for n in meta["models"]}
         return cls(lins["credit_true"], lins["credit_kind"], lins["debit_kind"], meta["rules"], meta["lenders"],
-                   meta.get("lender_phrases", {}), meta.get("mca_phrases", []), meta.get("untrue_rules", []))
+                   meta.get("lender_phrases", {}), meta.get("mca_phrases", []), meta.get("untrue_rules", []),
+                   meta.get("not_mca_rules", []))
 
     # ------------------------------------------------------------------ predict
     def credits(self, rows: list[dict]) -> list[tuple[bool, str, str]]:
@@ -225,8 +244,15 @@ class Model:
         t = norm_text(row["description"], row.get("memo", ""))
         return any(name in self.untrue_rules and pat.search(t) for name, pat in UNTRUE_RULES)
 
+    def not_mca_by_rule(self, row: dict) -> bool:
+        if not self.not_mca_rules:
+            return False
+        t = norm_text(row["description"], row.get("memo", ""))
+        return any(name in self.not_mca_rules and pat.search(t) for name, pat, _ in NOT_MCA_RULES)
+
     def debits(self, rows: list[dict]) -> list[tuple[str, str]]:
-        kinds = self.debit_kind.predict(self.texts(rows))
+        kinds = self.debit_kind.predict(self.texts(rows), ["mca_out" if self.not_mca_by_rule(r) else None
+                                                           for r in rows])
         out = []
         for r, k in zip(rows, kinds):
             ruled = rule_kind(r["description"], r.get("memo", ""))
@@ -286,6 +312,20 @@ def rule_precision(rows: list[dict]) -> dict[str, tuple[int, int]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
+def not_mca_rule_precision(debit_rows: list[dict]) -> dict[str, tuple[int, int]]:
+    """For each NOT_MCA_RULES rule, on debits of the months since its change: (rows it fires on, of which
+    MoneyThumb did not call an MCA payment)."""
+    out = {name: [0, 0] for name, _, _ in NOT_MCA_RULES}
+    for r in debit_rows:
+        month = r.get("export_month") or ""
+        t = norm_text(r["description"], r.get("memo", ""))
+        for name, pat, since in NOT_MCA_RULES:
+            if month >= since and pat.search(t):
+                out[name][0] += 1
+                out[name][1] += r["kind"] != "mca_out"
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 def untrue_rule_precision(credit_rows: list[dict]) -> dict[str, tuple[int, int]]:
     """For each credit rule, on "other" credits of the months since CURRENT_RULE_FROM: (rows it fires on, of which
     MoneyThumb says not true revenue)."""
@@ -319,8 +359,12 @@ def train(credit_rows: list[dict], debit_rows: list[dict], min_rule_precision: f
                                    {k: rates.get(("credit", k), 1.0) for k in CREDIT_KINDS})
     model.debit_kind = fit_linear(dt_, [r["kind"] for r in debit_rows], DEBIT_KINDS, seed,
                                   {k: rates.get(("debit", k), 1.0) for k in DEBIT_KINDS})
+    if "mca_out" in model.debit_kind.classes and model.debit_kind.coef.shape[0] > 1:
+        model.debit_kind.intercept[model.debit_kind.classes.index("mca_out")] -= MCA_OUT_SHIFT
     prec = rule_precision(debit_rows)
     model.rules = [k for k, (n, ok) in prec.items() if n and ok / n >= min_rule_precision]
     model.untrue_rules = [k for k, (n, ok) in untrue_rule_precision(credit_rows).items()
                           if n >= UNTRUE_RULE_MIN_ROWS and ok / n >= min_rule_precision]
+    model.not_mca_rules = [k for k, (n, ok) in not_mca_rule_precision(debit_rows).items()
+                           if n >= UNTRUE_RULE_MIN_ROWS and ok / n >= min_rule_precision]
     return model
