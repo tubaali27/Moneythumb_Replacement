@@ -246,3 +246,53 @@ def test_untrue_rule_is_dropped_when_recent_months_disagree():
     cr, dr = rows(300, 1)
     model = cat.train(cr + _interest_rows("1"), dr)
     assert model.untrue_rules == []
+
+
+def _fee_rows(new_kind: str) -> list[dict]:
+    """Made up: debits that say FEE; MCA payments before MoneyThumb's change (2025-08), `new_kind` after."""
+    out = []
+    for i in range(90):
+        month = "2025-03" if i < 60 else "2026-03"
+        out.append({"split": "train", "export_month": month, "record": str(i), "application_id": f"app{i}",
+                    "app_in_train": "0", "date": "2026-03-01", "amount": "-25.00", "side": "debit",
+                    "kind": "mca_out" if month < "2025-08" else new_kind, "true": "", "lender": "", "type": "",
+                    "number": "", "description": "FAKELENDER TWO SERVICE FEE", "memo": ""})
+    return out
+
+
+def test_a_fee_is_not_an_mca_payment_under_the_current_rule(tmp_path):
+    """Found on dev PDFs: since 2025-08 MoneyThumb never calls a fee an MCA payment; the model, trained on all
+    months, still called some fees MCA payments."""
+    cr, dr = rows(300, 1)
+    model = cat.train(cr, dr + _fee_rows("other"))
+    assert model.not_mca_rules == ["fee"]
+    model.save(tmp_path)
+    loaded = cat.Model.load(tmp_path)
+    got = loaded.debits([{"description": "FAKELENDER TWO SERVICE FEE", "amount": "-25.00"},
+                         {"description": "FAKELENDER ONE DAILY ACH 7781", "amount": "-25.00"}])
+    assert got[0][0] != "mca_out"
+    assert got[1][0] == "mca_out"
+
+
+def test_not_mca_rule_is_dropped_when_recent_months_disagree():
+    cr, dr = rows(300, 1)
+    model = cat.train(cr, dr + _fee_rows("mca_out"))
+    assert model.not_mca_rules == []
+
+
+@pytest.mark.parametrize("mca_lead, kind", [(1.0, "other"), (6.0, "mca_out")])
+def test_a_debit_the_export_leans_to_call_mca_is_not_one_on_a_full_statement(monkeypatch, mca_lead, kind):
+    """Found on dev PDFs: the model called too many debits of a full statement MCA payments. A debit the
+    trained model only leans to call an MCA payment is now another kind; a clear MCA payment still is one."""
+    real_fit = cat.fit_linear
+
+    def fit(texts, labels, classes, seed=0, rates=None):
+        if classes != cat.DEBIT_KINDS:
+            return real_fit(texts, labels, classes, seed, rates)
+        icpt = np.array([mca_lead if c == "mca_out" else 0.0 if c == "other" else -9.0 for c in classes], np.float32)
+        return cat.Linear(list(classes), np.zeros((len(classes), cat.N_FEATURES), np.float32), icpt)
+
+    monkeypatch.setattr(cat, "fit_linear", fit)
+    cr, dr = rows(300, 1)
+    model = cat.train(cr, dr)
+    assert model.debits([{"description": "FAKE VENDOR ACH PAYMENT", "amount": "-50.00"}])[0][0] == kind
