@@ -205,3 +205,27 @@ def test_daily_cash_flow_leaves_another_accounts_days_empty():
     b = stmt("xxxx5678", 1, dt.date(2026, 6, 15), dt.date(2026, 6, 30))
     flow = rows(build([a, b]), "dailycashflow")
     assert flow[0]["xxxx5678_cash_flow"] == "" and flow[0]["xxxx1234_cash_flow"] == ".00"
+
+
+def test_number_of_mcas_counts_different_lenders():
+    """Export (June 2026): #_mca's is the number of different lenders with any MCA row in the statement (4271 of
+    4273 account rows), not the number of fundings."""
+    s = stmt(txns=[Txn(dt.date(2026, 6, 2), Dec("5000.00"), "FUNDING", kind="mca_in", lender="Fakelender One"),
+                   Txn(dt.date(2026, 6, 3), Dec("-100.00"), "ACH", kind="mca_out", lender="Fakelender One"),
+                   Txn(dt.date(2026, 6, 4), Dec("-100.00"), "ACH", kind="mca_out", lender="Fakelender One"),
+                   Txn(dt.date(2026, 6, 5), Dec("-80.00"), "ACH", kind="mca_out", lender="Fakelender Two")])
+    (row,) = rows(build([s]), "accountslist")
+    assert row["#_mca's"] == "2"
+
+
+def test_months_since_last_negative_balance_is_days_over_30():
+    """Export (June 2026): days from the last negative day to the last row / 30, rounded (908 of 974 records;
+    calendar months between them: 784). Last row June 30: negative on June 1 is 29 days -> 1 (calendar months:
+    0); negative on May 1 is 60 days -> 2."""
+    def months_since(neg_day):
+        s = stmt(start=dt.date(2026, 5, 1), end=dt.date(2026, 6, 30), opening="10.00",
+                 txns=[Txn(neg_day, Dec("-20.00"), "FEE"), Txn(neg_day + dt.timedelta(days=1), Dec("30.00"), "SALES", true=True)])
+        met = {r[0]: r for r in build([s])["metrics"]["metricdata"]}
+        return met["Months Since Last Negative Balance"][1]
+    assert months_since(dt.date(2026, 6, 1)) == "1"
+    assert months_since(dt.date(2026, 5, 1)) == "2"
