@@ -170,6 +170,10 @@ Notes:
 - `metrics` needs all 27 values of an application equal at once, so it is rarely equal.
 - Choices the rule does not state: null = empty string; other text compared exactly; ISO dates compared as text.
 
+## Version 2
+
+Changes after `final-v1` (PRs 8-17), measured on dev PDFs and July 2026 only: see `docs/REPORT_v2.md`.
+
 ## Safety
 
 - Real data stays in `MT_DATA` on the work laptop: never in the code, tests, docs, commits or any online service.
