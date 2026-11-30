@@ -288,6 +288,12 @@ def build(stmts: list[Stmt]) -> dict:
     return {k: data[k] for k in SECTION_ORDER if k in data}
 
 
+def mca_lenders(s: Stmt) -> int:
+    """#_mca's: the different lenders with any MCA row (funding or payment) in the statement (export, June 2026:
+    4271 of 4273 account rows; MCA fundings counted: 3079)."""
+    return len({t.lender.strip().lower() for t in s.txns if t.kind in ("mca_in", "mca_out")})
+
+
 def _account_row(s: Stmt, days: dict[dt.date, Day], n: int) -> dict:
     cr, dr = s.credits, s.debits
     total = lambda ts: sum((t.amount for t in ts), ZERO)
@@ -308,7 +314,7 @@ def _account_row(s: Stmt, days: dict[dt.date, Day], n: int) -> dict:
         "#_incoming_transfers": str(len(kind(cr, "xfer_in"))),
         "outgoing_transfers_total": fmt_amount(total(kind(dr, "xfer_out"))),
         "#_outgoing_transfers": str(len(kind(dr, "xfer_out"))),
-        "mca_credits": fmt_amount(total(kind(cr, "mca_in"))), "#_mca's": str(len(kind(cr, "mca_in"))),
+        "mca_credits": fmt_amount(total(kind(cr, "mca_in"))), "#_mca's": str(mca_lenders(s)),
         "mca_debits": fmt_amount(total(kind(dr, "mca_out"))),
         "total_mca_loan_payments": fmt_amount(total(kind(dr, "mca_out"))),
         "#_mca_loan_payments": str(len(kind(dr, "mca_out"))),
@@ -393,7 +399,9 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
     any_neg = [d for d in dates if any(d in per[lab] and per[lab][d].balance < 0 for lab in labels)]
     if any_neg and dates:
         last, ln = dates[-1], max(any_neg)
-        put("Months Since Last Negative Balance", str((last.year - ln.year) * 12 + last.month - ln.month))
+        # days from the last negative day to the last row / 30, rounded (export, June 2026: 908 of 974;
+        # calendar months: 784)
+        put("Months Since Last Negative Balance", str(R(Decimal((last - ln).days) / 30)))
     else:
         put("Months Since Last Negative Balance", "0")
     put("Average Daily Cash Flow", fmt_amount((rev - exp) / len(dates)) if dates else fmt_amount(ZERO))  # per balance row (92%)
