@@ -5,7 +5,8 @@ Input: an application's statements (one per account per period) with their trans
 
 Rules were checked against the export by counts before building (training month, 400 records):
 - dailybalance rows: business days inside any statement (bizdays.py), 100%. dailycashflow rows: every calendar
-  day from the first statement start to the last statement end (weekends and holidays included).
+  day of the statement months, from the 1st of the earliest to the end of the latest (weekends and holidays
+  included; 97.5%); a day outside every statement is .00.
 - balance(d) = opening + transactions up to d; cash flow(d) = that calendar day's transactions.
 - true cash flow = cash flow - that day's non-true credits (100%); true balance = balance - non-true credits so far.
 - monthly cash flow = sum of the month's daily rows (100%).
@@ -22,7 +23,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from mt.bizdays import business_days
 from mt.fake_export import (ACCOUNTSLIST_FIELDS, SECTION_ORDER, TRANS_SECTIONS, _table, fmt_amount, fmt_display,
@@ -144,6 +145,16 @@ def daily(stmts: list[Stmt]) -> tuple[list[dt.date], dict[str, dict[dt.date, Day
     return sorted(rows), per, flows
 
 
+def cash_flow_days(stmts: list[Stmt]) -> list[dt.date]:
+    """Daily cash flow rows: every calendar day from the 1st of the earliest statement month to the last day of
+    the latest one (export, June 2026: 950 of 974 records; the statement period itself: 707)."""
+    months = [statement_month(s) for s in stmts]
+    first = dt.date(*min(months), 1)
+    y, m = max(months)
+    last = dt.date(y + m // 12, m % 12 + 1, 1) - dt.timedelta(1)
+    return [first + dt.timedelta(i) for i in range((last - first).days + 1)]
+
+
 # ------------------------------------------------------------------------------------------------- build
 
 
@@ -195,14 +206,15 @@ def build(stmts: list[Stmt]) -> dict:
             b[f"{lab}_balance"] = _cell(day, "balance")
             b[f"{lab}_true_balance"] = _cell(day, "true_balance")
         db_rows.append(b)
-    first, last = min(s.start for s in stmts), max(s.end for s in stmts)
-    cal = [first + dt.timedelta(i) for i in range((last - first).days + 1)]
+    cal = cash_flow_days(stmts)
+    in_any = {d for lab in labels for d in flows[lab]}
     for n, d in enumerate(cal, start=1):
         c = {"date": fmt_iso(d), "DT_RowId": f"row_{n}"}
         for lab in labels:
             day = flows[lab].get(d)
-            c[f"{lab}_cash_flow"] = _cell(day, "cash_flow")
-            c[f"{lab}_true_cash_flow"] = _cell(day, "true_cash_flow")
+            outside = d not in in_any  # a day outside every statement: .00 (export)
+            c[f"{lab}_cash_flow"] = fmt_amount(ZERO) if outside else _cell(day, "cash_flow")
+            c[f"{lab}_true_cash_flow"] = fmt_amount(ZERO) if outside else _cell(day, "true_cash_flow")
         dc_rows.append(c)
     wide = lambda suffixes: ["date", "DT_RowId"] + [f"{lab}_{s}" for lab in labels for s in suffixes]
     data["dailybalance"] = _table(wide(["balance", "true_balance"]), db_rows, "")
@@ -211,7 +223,9 @@ def build(stmts: list[Stmt]) -> dict:
     # --- monthly tables
     months = list(dict.fromkeys((d.year, d.month) for d in dates))  # months of balance rows (99% vs 85% by calendar)
     in_month = {m: [d for d in dates if (d.year, d.month) == m] for m in months}
-    cal_month = {m: [d for d in cal if (d.year, d.month) == m] for m in months}
+    first, last = min(s.start for s in stmts), max(s.end for s in stmts)
+    span = [first + dt.timedelta(i) for i in range((last - first).days + 1)]  # monthly sums: the statements' own days
+    cal_month = {m: [d for d in span if (d.year, d.month) == m] for m in months}
     mc_rows, neg_rows = [], []
     for n, m in enumerate(months, start=1):
         name = fmt_month(*m)
@@ -371,7 +385,8 @@ def metrics(stmts: list[Stmt], dates: list[dt.date], per: dict, labels: list[str
     put("Days with Returns", None, str(sum(len({t.date for t in s.credits if t.kind == "returned"}) for s in stmts)))
     put("MCA Withhold Percent", None, f"{R(mca_debits * 100 / true_rev)}%" if true_rev else "")
     put("Total Debt Withdrawals", fmt_amount(mca_debits))
-    put("DTI Percent", f"{R(mca_debits * 100 / avg(rev))}%" if avg(rev) else "0%")  # debt / monthly Revenue (69%)
+    # debt / monthly Revenue, the fraction cut (export, records whose debt is the MCA debits: 717 of 722)
+    put("DTI Percent", f"{(mca_debits * 100 / avg(rev)).quantize(Decimal(1), ROUND_DOWN)}%" if avg(rev) else "0%")
     dscr = (true_rev / mca_debits).quantize(Decimal("0.01"), ROUND_HALF_UP) if mca_debits else ZERO  # UNVERIFIED
     put("Debt Service Coverage Ratio", fmt_amount(dscr))
     neg_days = [d for d, b in zip(dates, summed) if b < 0]
