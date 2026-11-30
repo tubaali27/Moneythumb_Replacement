@@ -176,3 +176,32 @@ def test_month_count_is_days_of_the_whole_period_over_30():
     assert len({statement_month(s) for s in a}) == 5
     assert month_count(a) == 4  # Feb 10 - Jun 15 = 126 days -> 4.2 -> 4
     assert month_count(a[:1]) == 1
+
+
+def test_dti_percent_drops_the_fraction():
+    """Export (June 2026, records whose debt total is the MCA debits): the percent is cut, not rounded
+    (717 of 722 cut, 565 rounded). 165 debt / 1000 monthly Revenue is 16.5% -> 16%."""
+    s = stmt(txns=[Txn(dt.date(2026, 6, 2), Dec("1000.00"), "SALES", true=True),
+                   Txn(dt.date(2026, 6, 9), Dec("-165.00"), "ACH", kind="mca_out", lender="Fakelender One")])
+    met = {r[0]: r for r in build([s])["metrics"]["metricdata"]}
+    assert met["DTI Percent"][1] == "16%"
+
+
+def test_daily_cash_flow_covers_whole_statement_months():
+    """Export (June 2026): the daily cash flow rows run from the 1st of the earliest statement month to the last
+    day of the latest one (950 of 974 records; the statement period itself: 707). A day outside every statement
+    shows .00."""
+    s = stmt(start=dt.date(2026, 6, 3), end=dt.date(2026, 7, 2),  # most days in June: the June statement
+             txns=[Txn(dt.date(2026, 6, 3), Dec("50.00"), "SALES", true=True),
+                   Txn(dt.date(2026, 7, 2), Dec("-20.00"), "FEE")])
+    flow = rows(build([s]), "dailycashflow")
+    assert [r["date"] for r in flow] == [(dt.date(2026, 6, 1) + dt.timedelta(i)).isoformat() for i in range(30)]
+    assert flow[0]["xxxx1234_cash_flow"] == ".00" and flow[0]["xxxx1234_true_cash_flow"] == ".00"
+    assert flow[2]["xxxx1234_cash_flow"] == "50.00"
+
+
+def test_daily_cash_flow_leaves_another_accounts_days_empty():
+    a = stmt("xxxx1234", 0, dt.date(2026, 6, 1), dt.date(2026, 6, 30))
+    b = stmt("xxxx5678", 1, dt.date(2026, 6, 15), dt.date(2026, 6, 30))
+    flow = rows(build([a, b]), "dailycashflow")
+    assert flow[0]["xxxx5678_cash_flow"] == "" and flow[0]["xxxx1234_cash_flow"] == ".00"
