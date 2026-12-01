@@ -522,6 +522,22 @@ def test_returned_items_only_in_their_section_are_debits():
     assert st.debits == Decimal("40.00")
 
 
+
+def test_returned_section_that_adds_money_back_is_credits():
+    """Found on dev: a 'returned checks' section whose rows the bank adds back. They stay debits unless the
+    statement balances to the cent only with them as credits (then a warning). 5 dev statements failed."""
+    st = _returned_statement("1,240.00", register_has_return=False)
+    assert st.status == "passed", st.problems
+    assert "returned_items_listing_as_credits" in st.warnings
+    assert (st.credits, st.debits) == (Decimal("240.00"), Decimal("0"))
+
+
+def test_returned_section_stays_debits_when_flipping_does_not_balance():
+    st = _returned_statement("1,300.00", register_has_return=False)
+    assert st.status == "failed"
+    assert "returned_items_listing_as_credits" not in st.warnings
+    assert st.debits == Decimal("40.00")
+
 # ---------------------------------------------------------------- several accounts in one PDF
 
 

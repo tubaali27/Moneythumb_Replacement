@@ -820,6 +820,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
         st.warnings.append("closing_from_ending_row")
     _drop_repeated_tables(st)
     _skip_returned_listing(st)
+    _returned_listing_as_credits(st)
     if not st.transactions and st.opening is None and st.closing is None and _looks_like_form(texts):
         st.problems.append("not_statement")  # e.g. a funding application form in the same folder
         st.status = "not_read"
@@ -882,6 +883,22 @@ def _skip_returned_listing(st: Statement) -> None:
     if st.opening + cr - dr == st.closing:
         st.transactions = rest
         st.warnings.append("returned_items_listing_skipped")
+
+
+def _returned_listing_as_credits(st: Statement) -> None:
+    """Some banks list 'returned checks' that they add back to the account. Such a section is read as debits;
+    make its rows credits only if the statement does not balance as read and balances to the cent with them
+    as credits. Otherwise they stay debits (and the statement fails, flagged)."""
+    listed = [t for t in st.transactions if t.returned_listing and t.direction == "debit"]
+    if not listed or st.opening is None or st.closing is None:
+        return
+    if st.opening + st.credits - st.debits == st.closing:
+        return
+    moved = sum((t.amount for t in listed), Decimal(0))
+    if st.opening + st.credits + moved - (st.debits - moved) == st.closing:
+        for t in listed:
+            t.direction = "credit"
+        st.warnings.append("returned_items_listing_as_credits")
 
 
 def _check(st: Statement) -> None:

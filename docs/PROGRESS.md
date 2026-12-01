@@ -183,6 +183,7 @@ Frozen at tag `final-v2` (30 November 2026).
 | A section name on its table's header line ('Deposits Date ...') is a heading, not an amount column; such a table has no balance column | 426 | 324 | unchanged |
 | A summary table 'Previous Balance ... Current Balance' gives the opening and closing | 430 | 328 | unchanged |
 | A 'Number Date ... Amount' table right under a deposits heading lists deposits, not checks | 433 | 331 | unchanged |
+| A 'returned checks' section is credits only when the statement then balances to the cent | 438 | 336 | 124 passed, 117 equal |
 
 Compared statement by statement with the run before: 0 statements got worse.
 
