@@ -184,6 +184,7 @@ Frozen at tag `final-v2` (30 November 2026).
 | A summary table 'Previous Balance ... Current Balance' gives the opening and closing | 430 | 328 | unchanged |
 | A 'Number Date ... Amount' table right under a deposits heading lists deposits, not checks | 433 | 331 | unchanged |
 | A 'returned checks' section is credits only when the statement then balances to the cent | 438 | 336 | 124 passed, 117 equal |
+| A one-row table repeating another row is dropped only when the statement then balances to the cent | 440 | 338 | 126 passed, 119 equal |
 
 Compared statement by statement with the run before: 0 statements got worse.
 
