@@ -482,7 +482,7 @@ def _amount_after_label(ln: Line, amounts: list[tuple[Word, Decimal]], phrases: 
 
 
 OPEN_WORDS = {"beginning", "previous", "opening", "starting"}
-CLOSE_WORDS = {"ending", "closing", "new"}
+CLOSE_WORDS = {"ending", "closing", "new", "current"}  # current: only in a summary header after an opening word
 
 
 def _summary_header(line: Line) -> tuple[float, float] | None:
