@@ -821,6 +821,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     _drop_repeated_tables(st)
     _skip_returned_listing(st)
     _returned_listing_as_credits(st)
+    _drop_one_row_repeats(st)
     if not st.transactions and st.opening is None and st.closing is None and _looks_like_form(texts):
         st.problems.append("not_statement")  # e.g. a funding application form in the same folder
         st.status = "not_read"
@@ -866,6 +867,30 @@ def _drop_repeated_tables(st: Statement, share: float = 0.9) -> None:
     if dropped:
         st.transactions = [t for t in st.transactions if t.table not in dropped]
         st.warnings.append("duplicate_table_skipped")
+
+
+def _drop_one_row_repeats(st: Statement) -> None:
+    """A one-row table (a 'summary of checks' with one check) that repeats a row of another table: drop such
+    tables only if the statement does not balance with them and balances to the cent without them. Two real
+    transactions with the same date and amount stay, because the statement balances with both."""
+    if st.opening is None or st.closing is None or st.opening + st.credits - st.debits == st.closing:
+        return
+    by_table: dict[int, list[Transaction]] = {}
+    for t in st.transactions:
+        by_table.setdefault(t.table, []).append(t)
+    single = [rows[0] for tb, rows in by_table.items() if len(rows) == 1]
+    repeats = [t for t in single
+               if any(o is not t and o.table != t.table and (o.date, o.amount, o.direction) ==
+                      (t.date, t.amount, t.direction) for o in st.transactions)]
+    if not repeats:
+        return
+    rest = [t for t in st.transactions if not any(t is r for r in repeats)]
+    cr = sum((t.amount for t in rest if t.direction == "credit"), Decimal(0))
+    dr = sum((t.amount for t in rest if t.direction == "debit"), Decimal(0))
+    if st.opening + cr - dr == st.closing:
+        st.transactions = rest
+        if "duplicate_table_skipped" not in st.warnings:
+            st.warnings.append("duplicate_table_skipped")
 
 
 def _skip_returned_listing(st: Statement) -> None:

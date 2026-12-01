@@ -990,3 +990,31 @@ def test_number_date_table_right_under_a_deposits_heading_stays_credit():
     assert st.status == "passed", st.problems
     assert [(t.direction, t.amount) for t in st.transactions] == [
         ("credit", Decimal("60.00")), ("credit", Decimal("40.00"))]
+
+
+def _check_summary_statement(deposit: str = "150.00") -> reader.Statement:
+    return _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), (deposit, 550)],
+        [("06/05", 60), ("1040", 100), ("CHECK", 160), ("-50.00", 550)],
+        [("Summary", 60), ("of", 80), ("Checks", 120)],
+        [("Number", 60), ("Date", 130), ("Amount", 210)],
+        [("1040", 60), ("6/5", 130), ("50.00", 210)],
+    ])
+
+
+def test_one_row_checks_summary_repeating_the_register_is_dropped():
+    """A one-row 'summary of checks' table repeats a check already in the register: counted once, because
+    the statement balances to the cent only without it. (2 dev statements failed.)"""
+    st = _check_summary_statement()
+    assert st.status == "passed", st.problems
+    assert st.debits == Decimal("50.00")
+    assert "duplicate_table_skipped" in st.warnings
+
+
+def test_one_row_table_kept_when_the_statement_balances_with_it():
+    """Two real checks with the same date and amount: the statement balances with both, so both stay."""
+    st = _check_summary_statement(deposit="200.00")
+    assert st.status == "passed", st.problems
+    assert st.debits == Decimal("100.00")
+    assert "duplicate_table_skipped" not in st.warnings
