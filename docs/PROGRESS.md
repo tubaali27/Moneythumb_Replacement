@@ -189,6 +189,7 @@ Frozen at tag `final-v2` (30 November 2026).
 | A one-row table repeating a row under another date (same amount and direction) is dropped when that balances | 443 | 340 | unchanged |
 
 Compared statement by statement with the run before: 0 statements got worse.
+Full report: `docs/REPORT_v3.md`. Frozen at tag `final-v3` (1 December 2026).
 
 ## Safety
 
