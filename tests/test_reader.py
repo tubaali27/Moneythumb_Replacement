@@ -943,3 +943,18 @@ def test_titled_header_section_has_no_balance_column():
     assert st.status == "passed", st.problems
     assert [(t.direction, t.amount, t.balance) for t in st.transactions] == [
         ("credit", Decimal("130.00"), None), ("debit", Decimal("30.00"), None)]
+
+
+def test_summary_previous_and_current_balance_columns():
+    """'Account Number Previous Balance Current Balance', amounts on the next row: opening and closing.
+    (4 dev statements had right credits and debits but no opening or closing.)"""
+    rows = [[("Statement", 80), ("Period:", 120), ("06/01/2026", 180), ("-", 190), ("06/30/2026", 250)],
+            [("Account", 60), ("Account", 160), ("Number", 200), ("Previous", 420), ("Balance", 450),
+             ("Current", 550), ("Balance", 580)],
+            [("CHECKING", 60), ("1234", 200), ("1,000.00", 450), ("1,100.00", 580)],
+            [("Date", 60), ("Description", 160), ("Amount", 550)],
+            [("06/05", 60), ("DEPOSIT", 160), ("100.00", 550)]]
+    words = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(words), 1)
+    assert st.status == "passed", st.problems
+    assert (st.opening, st.closing) == (Decimal("1000.00"), Decimal("1100.00"))
