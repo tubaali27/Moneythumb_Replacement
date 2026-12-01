@@ -895,18 +895,21 @@ def _drop_one_row_repeats(st: Statement) -> None:
     for t in st.transactions:
         by_table.setdefault(t.table, []).append(t)
     single = [rows[0] for tb, rows in by_table.items() if len(rows) == 1]
-    repeats = [t for t in single
-               if any(o is not t and o.table != t.table and (o.date, o.amount, o.direction) ==
-                      (t.date, t.amount, t.direction) for o in st.transactions)]
-    if not repeats:
-        return
-    rest = [t for t in st.transactions if not any(t is r for r in repeats)]
-    cr = sum((t.amount for t in rest if t.direction == "credit"), Decimal(0))
-    dr = sum((t.amount for t in rest if t.direction == "debit"), Decimal(0))
-    if st.opening + cr - dr == st.closing:
-        st.transactions = rest
-        if "duplicate_table_skipped" not in st.warnings:
-            st.warnings.append("duplicate_table_skipped")
+    # first the same date, amount and direction; then (an 'Interest' detail table dated another day) the same
+    # amount and direction. Either way only if the statement then balances to the cent.
+    for key in (lambda t: (t.date, t.amount, t.direction), lambda t: (t.amount, t.direction)):
+        repeats = [t for t in single
+                   if any(o is not t and o.table != t.table and key(o) == key(t) for o in st.transactions)]
+        if not repeats:
+            continue
+        rest = [t for t in st.transactions if not any(t is r for r in repeats)]
+        cr = sum((t.amount for t in rest if t.direction == "credit"), Decimal(0))
+        dr = sum((t.amount for t in rest if t.direction == "debit"), Decimal(0))
+        if st.opening + cr - dr == st.closing:
+            st.transactions = rest
+            if "duplicate_table_skipped" not in st.warnings:
+                st.warnings.append("duplicate_table_skipped")
+            return
 
 
 def _skip_returned_listing(st: Statement) -> None:
