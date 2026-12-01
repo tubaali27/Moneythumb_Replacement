@@ -611,6 +611,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
     held: Line | None = None  # a dated line with no amount: its amounts may be on the next line
+    fresh_heading = False  # a heading was just read: no row or total since
     titled = False  # under a 'Deposits Date Item Text' line: no balance column, the right-most amount is the row's
     ending_row: Decimal | None = None  # '06/30 Ending ... 1,100.00' with only the Balance column filled
     section: list[Transaction] = []  # transactions since the last heading (checked against its total line)
@@ -636,9 +637,13 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             # a check-number column, and no credit, balance or description column: a checks paid table,
             # whatever section came before (a register 'Date Check# Description Amount Balance' is not one)
             header_words = {w.text.lower().strip(".:#") for w in ln.words}
+            # ...unless a deposits heading right above it (no row in between) names the table: 'Branch Deposits'
+            # then 'Number Date Ref Number Amount' lists deposits, and no check word says otherwise.
+            named_credit = mode == "credit" and fresh_heading and not header_words & {"check", "checks", "check#"}
             if (header_words & {"number", "no", "check", "checks", "check#"}
                     and not any(k in ("credit", "balance") for k, _ in header)
-                    and not header_words & {"description", "transaction", "details", "detail", "memo"}):
+                    and not header_words & {"description", "transaction", "details", "detail", "memo"}
+                    and not named_credit):
                 mode = "debit"
             continue
         if side_by_side:
@@ -709,7 +714,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             continue
         if heading and date is None:
             note(f"heading_{heading}")
-            mode, last = heading, None
+            mode, last, fresh_heading = heading, None, True
             section = []
             returned_section = bool({re.sub(r"[^a-z]", "", w.text.lower()) for w in ln.words} & RETURNED_WORDS)
             if heading != "ignore":
@@ -734,6 +739,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             continue
         if date is None and "total" in low and amounts:
             note("total")
+            fresh_heading = False
             _settle_section(section, abs(amounts[-1][1]), mode)
             section = []
             if any(k in low for k in CREDIT_HEAD) and st.printed_total_credits is None:
@@ -793,6 +799,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                                 balance if i == len(txn_amounts) - 1 else None, ln.page, table,
                                 returned_section)
                 st.transactions.append(t)
+                fresh_heading = False
                 section.append(t)
                 note(f"txn_{direction}")
                 last = t
