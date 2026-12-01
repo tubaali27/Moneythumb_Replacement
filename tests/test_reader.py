@@ -958,3 +958,19 @@ def test_summary_previous_and_current_balance_columns():
     st = reader.read_lines(reader.group_lines(words), 1)
     assert st.status == "passed", st.problems
     assert (st.opening, st.closing) == (Decimal("1000.00"), Decimal("1100.00"))
+
+
+def test_number_date_table_right_under_a_deposits_heading_stays_credit():
+    """'Branch Deposits', then at once 'Number Date Ref Number Amount' twice across: the heading names the
+    table, so its rows are deposits. (Taking every 'Number Date' table for checks made 24 dev deposits
+    withdrawals.) A checks table after deposit rows, with no heading, is still checks (test above)."""
+    st = _statement([
+        [("Branch", 60), ("Deposits", 110)],
+        [("Number", 60), ("Date", 120), ("Ref", 160), ("Number", 200), ("Amount", 260), ("Number", 330),
+         ("Date", 390), ("Ref", 430), ("Number", 470), ("Amount", 540)],
+        [("101", 60), ("6/5", 120), ("5555", 200), ("60.00", 260), ("102", 330), ("6/12", 390), ("5556", 470),
+         ("40.00", 540)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.amount) for t in st.transactions] == [
+        ("credit", Decimal("60.00")), ("credit", Decimal("40.00"))]
