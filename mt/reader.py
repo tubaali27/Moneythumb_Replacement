@@ -112,6 +112,22 @@ def leading_date(words: list[str], start: dt.date | None, end: dt.date | None) -
 _CHECK_PREFIX = re.compile(r"^[\d#*^\-]+$")
 
 
+def _date_near_rows(words: list[str], st: "Statement") -> tuple[dt.date | None, int]:
+    """leading_date, and for a history with no statement period: a date printed without a year ('06/05',
+    'Sep 5') takes the year that puts it nearest the row read just before it. Amounts are untouched; the
+    date only decides the row's month."""
+    date, used = leading_date(words, st.period_start, st.period_end)
+    if date is not None or not used or st.period_end is not None or not st.transactions:
+        return date, used
+    ref = st.transactions[-1].date
+    guess, used = leading_date(words, ref, ref)
+    if guess is None:
+        return None, used
+    best = min((_safe_date(y, guess.month, guess.day) for y in (ref.year - 1, ref.year, ref.year + 1)),
+               key=lambda d: abs((d - ref).days) if d else 10 ** 6)
+    return best, used
+
+
 def date_after_number(words: list[str], start: dt.date | None, end: dt.date | None) -> tuple[dt.date | None, int, int]:
     """'1040 ^ 06/05 ...', '1043 * ^ 06/09 ...': a check number (and marks such as * or ^) before the date.
     Returns (date, words before the date, words the date uses)."""
@@ -652,7 +668,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                 queue[qi:qi] = parts[1:]
                 ln = parts[0]
         low = ln.text.lower()
-        date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
+        date, used = _date_near_rows([w.text for w in ln.words], st)
         prefix: list[str] = []  # check number before the date, kept in the description
         if date is None and mode != "ignore":
             d2, pre, used2 = date_after_number([w.text for w in ln.words], st.period_start, st.period_end)
@@ -665,7 +681,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
         if waiting is not None and date is None and _amount_line_of(waiting, ln, amounts, cols, mode):
             ln = Line(waiting.words + ln.words, ln.page, ln.top)
             low = ln.text.lower()
-            date, used = leading_date([w.text for w in ln.words], st.period_start, st.period_end)
+            date, used = _date_near_rows([w.text for w in ln.words], st)
             amounts = [(w, parse_amount(w.text)) for w in ln.words[used:] if parse_amount(w.text) is not None]
 
         # A wrapped description: no date, no amount, right under a transaction, starting at its description.
