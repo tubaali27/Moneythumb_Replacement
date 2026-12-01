@@ -1042,3 +1042,19 @@ def test_year_from_nearby_rows_crosses_new_year():
     words = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
     st = reader.read_lines(reader.group_lines(words), 1)
     assert [t.date for t in st.transactions] == [dt.date(2025, 12, 30), dt.date(2026, 1, 2)]
+
+
+def test_one_row_interest_table_with_another_date_is_dropped_when_that_balances():
+    """A one-row detail table repeats a register row under another date (1 dev statement failed). Same amount
+    and direction is enough, but only because the statement then balances to the cent."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), ("99.50", 550)],
+        [("06/30", 60), ("INTEREST", 160), ("0.50", 550)],
+        [("Interest", 60)],
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/29", 60), ("INTEREST", 160), ("PAID", 200), ("0.50", 550)],
+    ])
+    assert st.status == "passed", st.problems
+    assert st.credits == Decimal("100.00")
+    assert "duplicate_table_skipped" in st.warnings
