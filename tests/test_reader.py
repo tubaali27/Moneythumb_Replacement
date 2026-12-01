@@ -1018,3 +1018,27 @@ def test_one_row_table_kept_when_the_statement_balances_with_it():
     assert st.status == "passed", st.problems
     assert st.debits == Decimal("100.00")
     assert "duplicate_table_skipped" not in st.warnings
+
+
+def test_history_date_without_year_takes_the_year_of_nearby_rows():
+    """An activity printout (no period) prints most dates with a year and some without ('06/05'): such a row
+    was dropped with its amount, breaking the running balance (dev). Its year is the one nearest the row
+    before it; the amount is copied as printed."""
+    rows = [[("Date", 60), ("Description", 160), ("Amount", 460), ("Balance", 550)],
+            [("06/02/2026", 60), ("DEPOSIT", 160), ("100.00", 460), ("1,100.00", 550)],
+            [("06/05", 60), ("STORE", 160), ("-40.00", 460), ("1,060.00", 550)],
+            [("07/01/2026", 60), ("DEPOSIT", 160), ("10.00", 460), ("1,070.00", 550)]]
+    words = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(words), 1)
+    assert [(t.date, t.amount, t.direction) for t in st.transactions] == [
+        (dt.date(2026, 6, 2), Decimal("100.00"), "credit"), (dt.date(2026, 6, 5), Decimal("40.00"), "debit"),
+        (dt.date(2026, 7, 1), Decimal("10.00"), "credit")]
+
+
+def test_year_from_nearby_rows_crosses_new_year():
+    rows = [[("Date", 60), ("Description", 160), ("Amount", 460), ("Balance", 550)],
+            [("12/30/2025", 60), ("DEPOSIT", 160), ("100.00", 460), ("1,100.00", 550)],
+            [("01/02", 60), ("STORE", 160), ("-40.00", 460), ("1,060.00", 550)]]
+    words = [w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]
+    st = reader.read_lines(reader.group_lines(words), 1)
+    assert [t.date for t in st.transactions] == [dt.date(2025, 12, 30), dt.date(2026, 1, 2)]

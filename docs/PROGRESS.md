@@ -185,6 +185,7 @@ Frozen at tag `final-v2` (30 November 2026).
 | A 'Number Date ... Amount' table right under a deposits heading lists deposits, not checks | 433 | 331 | unchanged |
 | A 'returned checks' section is credits only when the statement then balances to the cent | 438 | 336 | 124 passed, 117 equal |
 | A one-row table repeating another row is dropped only when the statement then balances to the cent | 440 | 338 | 126 passed, 119 equal |
+| In a history with no period, a date printed without a year takes the year nearest the row before it | 442 | 339 | unchanged |
 
 Compared statement by statement with the run before: 0 statements got worse.
 
