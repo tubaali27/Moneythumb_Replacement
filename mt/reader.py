@@ -426,6 +426,11 @@ def _header_columns(line: Line) -> list[tuple[str, Word]] | None:
     if "date" not in texts or any(parse_amount(w.text) is not None for w in line.words):
         return None
     cols = [(k, w) for w in line.words if (k := _kind_of_header_word(w.text))]
+    # 'Deposits Date Item Text': a credit/debit word left of the Date column, and no amount column word after
+    # Date, is the section's name (the amounts sit under no column word). Then the line is a heading.
+    date_x0 = min(w.x0 for w in line.words if w.text.lower() == "date")
+    if cols and all(w.x1 <= date_x0 and k in ("credit", "debit") for k, w in cols):
+        return None
     return cols or None
 
 
@@ -606,6 +611,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
     side_by_side = False  # a header with several Date columns and other columns (Check No.) is active
     qi = 0  # queue position (not 'i': the transaction loop below uses i)
     held: Line | None = None  # a dated line with no amount: its amounts may be on the next line
+    titled = False  # under a 'Deposits Date Item Text' line: no balance column, the right-most amount is the row's
     ending_row: Decimal | None = None  # '06/30 Ending ... 1,100.00' with only the Balance column filled
     section: list[Transaction] = []  # transactions since the last heading (checked against its total line)
     while qi < len(queue):
@@ -616,7 +622,7 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
         if header:
             note("header")
             table += 1
-            cols, last = header, None
+            cols, last, titled = header, None, False
             n_dates = sum(w.text.lower() == "date" for w in ln.words)
             # only Date and Amount/Balance words, several dates: 'Date Amount Date Amount ...' is a balance grid
             grid = n_dates > 1 and len(ln.words) == n_dates + len(header)
@@ -708,6 +714,9 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
             returned_section = bool({re.sub(r"[^a-z]", "", w.text.lower()) for w in ln.words} & RETURNED_WORDS)
             if heading != "ignore":
                 cols = None if cols and all(k == "balance" for k, _ in cols) else cols
+            titled = any(w.text.lower() == "date" for w in ln.words)
+            if titled:
+                cols = None  # a section name on its table's header line: that table's columns are not named
             continue
 
         # Opening / closing balance (summary lines, or rows such as "06/01 Opening Balance 1,000.00").
@@ -741,6 +750,10 @@ def read_lines(lines: list[Line], n_pages: int, trace: list | None = None,
                 kind = _nearest(cols, w) if cols else None
                 if cols and kind is None:
                     continue  # a number inside the description, not in any amount column
+                if kind is None and titled:  # no balance column: other amounts are part of the text
+                    if w is not amounts[-1][0]:
+                        continue
+                    kind = "amount"
                 if kind is None:  # no header seen: last of two amounts is the balance
                     kind = "balance" if len(amounts) > 1 and w is amounts[-1][0] else "amount"
                 if kind == "balance":

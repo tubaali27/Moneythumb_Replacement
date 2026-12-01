@@ -900,3 +900,46 @@ def test_a_centred_heading_right_under_a_row_is_still_a_heading():
     st = reader.read_lines(reader.group_lines([w for i, r in enumerate(rows) for w in _words(r, 100 + 14 * i)]), 1)
     assert st.status == "passed", st.problems
     assert [t.direction for t in st.transactions] == ["credit", "debit"]
+
+
+def test_section_word_before_date_in_a_header_is_not_an_amount_column():
+    """'Deposits Date Item Text' with the amounts at the far right under no column word: 'Deposits' is the
+    section's name, left of the Date column, not an amount column. (Taking it for one dropped every amount
+    of the section: 5 dev statements of one layout failed.)"""
+    st = _statement([
+        [("Deposits", 110), ("Date", 150), ("Item", 260), ("Text", 300)],
+        [("06/05", 150), ("CUSTOMER", 260), ("PAYMENT", 300), ("150.00", 580)],
+        [("Withdrawals", 110), ("Date", 150), ("Item", 260), ("Text", 300)],
+        [("06/09", 150), ("STORE", 260), ("PURCHASE", 300), ("50.00", 580)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.amount) for t in st.transactions] == [
+        ("credit", Decimal("150.00")), ("debit", Decimal("50.00"))]
+
+
+def test_check_number_column_left_of_date_still_a_header():
+    """'Check Date Amount': a column word left of Date stays a column when an amount column follows Date."""
+    st = _statement([
+        [("Date", 60), ("Description", 160), ("Amount", 550)],
+        [("06/02", 60), ("DEPOSIT", 160), ("150.00", 550)],
+        [("Checks", 60), ("Paid", 90)],
+        [("Check", 60), ("Date", 120), ("Amount", 200)],
+        [("1040", 60), ("6/5", 120), ("50.00", 200)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.amount) for t in st.transactions] == [
+        ("credit", Decimal("150.00")), ("debit", Decimal("50.00"))]
+
+
+def test_titled_header_section_has_no_balance_column():
+    """Under 'Fees Date Item Text', '06/20 ITEM FEE 2 15.00 30.00' (count, price each, total): the amount is the
+    right-most one, 30.00, not a running balance. (Reading 30.00 as a balance failed 4 dev statements.)"""
+    st = _statement([
+        [("Deposits", 110), ("Date", 150), ("Item", 260), ("Text", 300)],
+        [("06/05", 150), ("CUSTOMER", 260), ("PAYMENT", 300), ("130.00", 580)],
+        [("Fees", 110), ("Date", 150), ("Item", 260), ("Text", 300)],
+        [("06/20", 150), ("ITEM", 260), ("FEE", 300), ("2", 400), ("15.00", 510), ("30.00", 580)],
+    ])
+    assert st.status == "passed", st.problems
+    assert [(t.direction, t.amount, t.balance) for t in st.transactions] == [
+        ("credit", Decimal("130.00"), None), ("debit", Decimal("30.00"), None)]

@@ -173,6 +173,16 @@ Notes:
 ## Version 2
 
 Changes after `final-v1` (PRs 8-17), measured on dev PDFs and July 2026 only: see `docs/REPORT_v2.md`.
+Frozen at tag `final-v2` (30 November 2026).
+
+## Version 3 (after `final-v2`; dev and held-out only)
+
+| Change | Dev passed | Dev all four equal | Held-out |
+|---|---|---|---|
+| Start (= `final-v2`) | 422 | 320 | 120 passed, 113 equal |
+| A section name on its table's header line ('Deposits Date ...') is a heading, not an amount column; such a table has no balance column | 426 | 324 | unchanged |
+
+Compared statement by statement with the run before: 0 statements got worse.
 
 ## Safety
 
